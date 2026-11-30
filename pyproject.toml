@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freeagent"
+version = "0.1.0"
+description = "General-purpose AI agent that runs only on free models and free services."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "openhands-sdk>=1.65",
+  "openhands-tools>=1.65",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+freeagent = "freeagent.cli:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["freeagent*"]
+
+[tool.setuptools.package-data]
+freeagent = ["playbooks/*.md", "templates/**/*", "templates/**/.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

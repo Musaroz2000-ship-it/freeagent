@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Launchpad — a free static starter</title>
+  <meta name="description" content="A fast, accessible single-file website you can host for free on GitHub Pages." />
+  <style>
+    :root {
+      --bg: #0b1020; --panel: #141a2e; --text: #e8ecf8; --muted: #9aa6c4;
+      --brand: #6ea8fe; --accent: #7ce0c3; --radius: 14px;
+    }
+    @media (prefers-color-scheme: light) {
+      :root { --bg: #f7f9ff; --panel: #ffffff; --text: #101528; --muted: #5a6685; --brand: #2f6fed; }
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(1200px 600px at 80% -10%, rgba(110,168,254,.18), transparent), var(--bg);
+      color: var(--text); line-height: 1.6; min-height: 100vh;
+    }
+    header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+    nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+    .logo { font-weight: 700; letter-spacing: .3px; }
+    .logo span { color: var(--accent); }
+    nav a { color: var(--muted); text-decoration: none; margin-left: 18px; }
+    nav a:hover, nav a:focus-visible { color: var(--text); }
+    .hero { padding: 72px 0 48px; }
+    .hero h1 { font-size: clamp(2rem, 5vw, 3.4rem); line-height: 1.1; margin: 0 0 16px; }
+    .hero p { color: var(--muted); font-size: 1.15rem; max-width: 58ch; }
+    .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+    .btn {
+      display: inline-block; padding: 12px 20px; border-radius: 999px; font-weight: 600;
+      text-decoration: none; border: 1px solid transparent; cursor: pointer;
+    }
+    .btn.primary { background: var(--brand); color: #04122e; }
+    .btn.ghost { border-color: color-mix(in srgb, var(--text) 20%, transparent); color: var(--text); }
+    .btn:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; padding: 24px 0 64px; }
+    .card { background: var(--panel); border-radius: var(--radius); padding: 20px; border: 1px solid rgba(255,255,255,.06); }
+    .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
+    .card p { margin: 0; color: var(--muted); font-size: .95rem; }
+    footer { color: var(--muted); font-size: .9rem; padding: 32px 24px 48px; border-top: 1px solid rgba(255,255,255,.08); }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <div class="logo">Launch<span>pad</span></div>
+      <div>
+        <a href="#features">Features</a>
+        <a href="#start">Get started</a>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Ship a real website today — for free.</h1>
+      <p>A single, dependency-free HTML file. Fast, responsive, accessible, and ready for free static hosting.</p>
+      <div class="cta">
+        <a class="btn primary" href="#start">Get started</a>
+        <a class="btn ghost" href="#features">See features</a>
+      </div>
+    </section>
+    <section id="features" class="grid" aria-label="Features">
+      <article class="card"><h3>Zero dependencies</h3><p>One file, no build step, instant load.</p></article>
+      <article class="card"><h3>Responsive</h3><p>Fluid type and layout from phone to desktop.</p></article>
+      <article class="card"><h3>Accessible</h3><p>Semantic landmarks, focus states, light/dark support.</p></article>
+      <article class="card"><h3>Free hosting</h3><p>Deploy on GitHub Pages in two minutes.</p></article>
+    </section>
+    <section id="start">
+      <h2>Get started</h2>
+      <p>Edit this file, run <code>python3 -m http.server</code>, then push to a repository and enable GitHub Pages.</p>
+    </section>
+  </main>
+  <footer>Built with free tools. No tracking, no paid services.</footer>
+</body>
+</html>

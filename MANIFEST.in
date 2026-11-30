@@ -1,0 +1,2 @@
+recursive-include freeagent/playbooks *.md
+recursive-include freeagent/templates *

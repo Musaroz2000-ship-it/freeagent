@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "FreeApp",
+    "slug": "free-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "splash": { "backgroundColor": "#0b1020" },
+    "ios": { "supportsTablet": true },
+    "android": { "adaptiveIcon": { "backgroundColor": "#0b1020" } },
+    "web": { "bundler": "metro" }
+  }
+}
