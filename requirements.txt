@@ -1,0 +1,9 @@
+# Runtime for the SDK-based engine (`freeagent run`).
+openhands-sdk>=1.65
+openhands-tools>=1.65
+
+# The built-in mini engine (`freeagent mini`) needs only the Python standard
+# library, so it works even without the two packages above.
+
+# Development / tests.
+pytest>=8

@@ -1,0 +1,19 @@
+# Free-Ares on Render (free plan, no credit card for the free instance type).
+# Import this repo at https://dashboard.render.com/blueprints and set the two secrets.
+services:
+  - type: web
+    name: free-ares
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: FREEAGENT_ADMIN_PASSWORD
+        sync: false
+      - key: FREEAGENT_MAX_REQUESTS
+        value: "20"
+      - key: FREEAGENT_GITHUB_MODE
+        value: read

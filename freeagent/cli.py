@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -57,6 +58,152 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def _cmd_mini(args: argparse.Namespace) -> int:
+    from .mini import AgentLoop, GitHubTools, OpenRouterClient, OpenRouterError, Workspace, setup_logging
+
+    task = " ".join(args.task).strip()
+    if not task:
+        print('error: provide a task, e.g. freeagent mini "build a CLI todo app"', file=sys.stderr)
+        return 2
+
+    setup_logging(verbose=args.verbose)
+    try:
+        client = OpenRouterClient(model=args.model, temperature=args.temperature)
+        github = GitHubTools.from_env(args.workspace, mode=args.github_mode)
+        workspace = Workspace(args.workspace, github=github)
+        print(f"model: {client.model}")
+        print(f"workspace: {workspace.root}")
+        if github is None:
+            print("github: disabled (GITHUB_TOKEN is not set)")
+        else:
+            print(f"github: enabled, mode={github.policy.mode}")
+        result = AgentLoop(
+            client,
+            workspace,
+            max_steps=args.max_steps,
+            max_seconds=args.timeout,
+        ).run(task)
+    except (FreeModelError, OpenRouterError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    status = "OK" if result.ok else "STOPPED"
+    print(f"\nresult: {status} ({result.reason}) | steps={result.steps} | cost=${result.cost_usd:.4f}")
+    if result.files_touched:
+        print("files touched:", ", ".join(sorted(set(result.files_touched))))
+    if result.transcript_path:
+        print("transcript:", result.transcript_path)
+    if result.final_text:
+        print(f"\n{result.final_text}")
+    return 0 if result.ok else 1
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    cleaned = "".join(ch.lower() if ch.isalnum() else "-" for ch in text).strip("-")
+    while "--" in cleaned:
+        cleaned = cleaned.replace("--", "-")
+    return (cleaned[:limit].rstrip("-") or "project")
+
+
+def _cmd_orchestrate(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from .mini import GitHubTools
+    from .platform import (
+        Limits,
+        LlmPlanner,
+        ModelCatalog,
+        ModelRouter,
+        Orchestrator,
+        ProjectWorkspace,
+        TemplatePlanner,
+        builtin_registry,
+        default_client_factory,
+        make_llm_critic,
+    )
+
+    goal = " ".join(args.task).strip()
+    if not goal:
+        print('error: provide a goal, e.g. freeagent orchestrate "build a todo API"', file=sys.stderr)
+        return 2
+
+    project_dir = args.project or f"./projects/{_slug(goal)}"
+    github = GitHubTools.from_env(project_dir, mode=args.github_mode)
+    project = ProjectWorkspace(project_dir, github=github)
+    limits = Limits(
+        max_requests=args.max_requests,
+        max_seconds=args.max_seconds,
+        max_concurrency=args.parallel,
+        max_steps_per_task=args.max_steps,
+    )
+    registry = builtin_registry()
+    catalog = ModelCatalog.load(project.cache_dir / "models.json")
+    router = ModelRouter(catalog, pin=args.model)
+    orchestrator = Orchestrator(
+        project,
+        registry=registry,
+        catalog=catalog,
+        router=router,
+        limits=limits,
+        client_factory=default_client_factory,
+        planner=TemplatePlanner(
+            registry=registry,
+            include_research=not args.no_research,
+            include_security=not args.no_security,
+        ),
+    )
+    if args.planner == "llm":
+        orchestrator.planner = LlmPlanner(
+            default_client_factory,
+            model=router.choose("lead"),
+            registry=registry,
+            fallback=TemplatePlanner(registry=registry),
+        )
+    if args.critic:
+        orchestrator.verifier.critic = make_llm_critic(
+            default_client_factory, router.choose("qa"), orchestrator.resources
+        )
+
+    tasks = orchestrator.plan(goal)
+    print(f"goal: {goal}")
+    print(f"project: {project.root}")
+    print(f"github: {'enabled, mode=' + github.policy.mode if github else 'disabled'}")
+    print(f"limits: {args.max_requests} requests, {args.max_seconds:.0f}s, parallel={args.parallel}")
+    print("\nplan:")
+    for index, task in enumerate(tasks, 1):
+        deps = ",".join(task.depends_on) or "-"
+        print(f"  {index}. [{task.role:<9}] {task.title} (deps: {deps})")
+
+    if args.dry_run:
+        print("\ndry run: nothing executed")
+        return 0
+
+    report = asyncio.run(orchestrator.execute(goal, resume=args.resume, tasks=tasks))
+
+    print("\nresults:")
+    for result in report.results:
+        status = "ok" if result.get("ok") else "FAIL"
+        print(
+            f"  [{status:<4}] {result.get('agent', '?'):<9} {result.get('model', '?')} "
+            f"steps={result.get('steps', 0)} ${result.get('cost_usd', 0):.4f}"
+        )
+        summary = (result.get("summary") or "").strip().splitlines()
+        if summary:
+            print(f"         {summary[0][:160]}")
+        if result.get("error"):
+            print(f"         error: {str(result['error'])[:160]}")
+
+    print(
+        f"\nsummary: {'OK' if report.ok else 'FAILED'} | tasks={len(report.tasks)} "
+        f"| requests={report.requests} | cost=${report.cost_usd:.4f} | {report.duration_s:.1f}s"
+    )
+    print(f"state: {report.state_path}")
+    print(f"memory: {report.memory_path}")
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str))
+    return 0 if report.ok else 1
 
 
 def _cmd_models(args: argparse.Namespace) -> int:
@@ -116,9 +263,32 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from .models import _ollama_up
 
     print(f"    ollama     {'reachable' if _ollama_up() else 'not running'}")
+
+    live_ok: bool | None = None
+    if getattr(args, "live", False):
+        print("\n  live free-model probe (one request, costs nothing):")
+        from .mini.client import DEFAULT_MODEL, OpenRouterClient
+
+        try:
+            result = OpenRouterClient(model=DEFAULT_MODEL, max_retries=0).chat(
+                [{"role": "user", "content": "Reply with the single word: ready"}]
+            )
+            text = (result.message.get("content") or "").strip().replace("\n", " ")[:60]
+            live_ok = True
+            print(f"    OK         {DEFAULT_MODEL} -> {text!r}")
+        except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
+            live_ok = False
+            print(f"    UNAVAILABLE {type(exc).__name__}")
+            print(f"    {str(exc)[:400]}")
     if not ready and not _ollama_up():
         print("\n  No free provider is ready. Set one API key (see .env.example).")
         return 1
+    if live_ok is False:
+        print("\n  Free models are unavailable right now (see the probe above).")
+        return 1
+    if live_ok:
+        print("\n  Free models answered a live request. Ready to run.")
+        return 0
     print("\n  Ready to run.")
     return 0
 
@@ -162,11 +332,55 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.set_defaults(func=_cmd_run)
 
+    mini = sub.add_parser("mini", help="run a task with the built-in loop (no SDK)")
+    mini.add_argument("task", nargs="+", help="what to build or do")
+    mini.add_argument("-w", "--workspace", default=".", help="working directory (default: .)")
+    mini.add_argument("-m", "--model", default=None, help="free model id, e.g. some/model:free")
+    mini.add_argument("--max-steps", type=int, default=12, help="hard step limit (default: 12)")
+    mini.add_argument("--timeout", type=float, default=900.0, help="wall-clock limit in seconds")
+    mini.add_argument("--temperature", type=float, default=0.2)
+    mini.add_argument(
+        "--github-mode",
+        choices=("read", "write", "push"),
+        default=None,
+        help="GitHub access level (default: read; env FREEAGENT_GITHUB_MODE)",
+    )
+    mini.add_argument("-v", "--verbose", action="store_true", help="show full tool arguments and output")
+    mini.set_defaults(func=_cmd_mini)
+
+    serve = sub.add_parser("serve", help="run the FreeAgent web platform")
+    serve.add_argument("--host", default=None, help="bind address (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=None, help="port (default 8000)")
+    serve.add_argument("--data-dir", default=None, help="where projects and the database live")
+    serve.add_argument("--log-level", default="info")
+    serve.set_defaults(func=_cmd_serve)
+
+    orch = sub.add_parser("orchestrate", help="run a multi-agent project build")
+    orch.add_argument("task", nargs="+", help="the goal to build")
+    orch.add_argument("-p", "--project", default=None, help="project directory (default: ./projects/<slug>)")
+    orch.add_argument("--max-requests", type=int, default=20, help="hard model-request budget")
+    orch.add_argument("--max-seconds", type=float, default=900.0, help="wall-clock budget")
+    orch.add_argument("--parallel", type=int, default=2, help="max concurrent agents")
+    orch.add_argument("--max-steps", type=int, default=8, help="max tool steps per task")
+    orch.add_argument("--model", default=None, help="pin one free model for every agent")
+    orch.add_argument("--planner", choices=("template", "llm"), default="template")
+    orch.add_argument("--no-research", action="store_true", help="skip the research stage")
+    orch.add_argument("--no-security", action="store_true", help="skip the security review stage")
+    orch.add_argument("--critic", action="store_true", help="add an independent LLM review pass")
+    orch.add_argument("--resume", action="store_true", help="resume a previous run in this project")
+    orch.add_argument("--dry-run", action="store_true", help="print the plan and exit")
+    orch.add_argument("--json", action="store_true", help="print the full report as JSON")
+    orch.add_argument(
+        "--github-mode", choices=("read", "write", "push"), default=None, help="GitHub access level"
+    )
+    orch.set_defaults(func=_cmd_orchestrate)
+
     models = sub.add_parser("models", help="list allowed free models")
     models.add_argument("--refresh", action="store_true", help="also fetch live OpenRouter free models")
     models.set_defaults(func=_cmd_models)
 
     doctor = sub.add_parser("doctor", help="check the environment and free providers")
+    doctor.add_argument("--live", action="store_true", help="make one real free-model request")
     doctor.set_defaults(func=_cmd_doctor)
 
     scaffold = sub.add_parser("scaffold", help="copy a starter template")
@@ -186,3 +400,25 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _cmd_serve(args) -> int:
+    """Start the web platform. The admin password is never printed."""
+    import uvicorn
+
+    from .server.app import create_app
+    from .server.config import ServerConfig
+
+    config = ServerConfig.from_env(args.data_dir)
+    if args.host:
+        config.host = args.host
+    if args.port:
+        config.port = args.port
+    config.ensure_dirs()
+    app = create_app(config)
+    print(f"FreeAgent platform on http://{config.host}:{config.port}")
+    print(f"data directory: {config.data_dir}")
+    if not (config.data_dir / "freeagent.db").with_suffix(".db").exists():
+        print(f"admin credentials file (0600): {config.secrets_path}")
+    uvicorn.run(app, host=config.host, port=config.port, log_level=args.log_level)
+    return 0

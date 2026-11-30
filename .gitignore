@@ -5,3 +5,9 @@ __pycache__/
 .pytest_cache/
 .env
 .agent_tmp/
+/projects/
+.freeagent/
+data/
+node_modules/
+web/dist/
+*.log

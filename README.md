@@ -1,4 +1,8 @@
-# freeagent
+# Free-Ares
+
+**Free-Ares** is an autonomous AI development platform: a web product with a
+real multi-agent engine inside it. The Python package is still called
+`freeagent` (CLI: `freeagent`), so existing installs and scripts keep working.
 
 A general-purpose AI engineering agent that builds **websites, mobile apps,
 Telegram bots, games**, writes and debugs code, manages **GitHub repositories**,
@@ -90,14 +94,304 @@ Each template is runnable and documents its free deploy path.
 ## Commands
 
 ```bash
-freeagent run "<task>"        # run the agent on a task (flags may go anywhere)
+freeagent run "<task>"        # run the SDK agent on a task (flags may go anywhere)
+freeagent mini "<task>"       # run the standalone loop (no SDK, stdlib only)
 freeagent models [--refresh]  # list allowed free models / live OpenRouter list
 freeagent doctor              # check python, SDK, git, gh, node, providers
 freeagent scaffold <kind> <dir> [--force]
+freeagent serve [--host H] [--port P] [--data-dir DIR]   # web platform
 ```
 
 `run` flags: `-w/--workspace`, `-m/--model`, `--budget`, `--temperature`,
 `--allow-unknown-model`.
+
+## Minimal engine (`freeagent mini`)
+
+A second, self-contained engine with its own tool-calling loop and **no SDK
+dependency** — only the Python standard library. It is the smallest path from a
+task to a verified result, and it isolates the OpenRouter wiring for debugging.
+
+```bash
+freeagent mini "create calc.py with tests, run them, show the output" -w ./demo
+```
+
+Flags: `-w/--workspace`, `-m/--model` (must pass the free guard, e.g.
+`vendor/model:free`), `--max-steps` (default 12), `--timeout` (wall clock,
+default 900 s), `--temperature`, `-v/--verbose`.
+
+How it works:
+
+1. `mini/client.py` posts to OpenRouter `/chat/completions`. Every model id goes
+   through the same `assert_free_model` guard, so a paid id raises before any
+   request is sent. 429/5xx are retried with bounded backoff; reported cost is
+   accumulated per run.
+2. `mini/tools.py` exposes `write_file`, `read_file`, `edit_file`, `list_files`,
+   `run_command`. Paths are resolved inside the workspace root and escapes are
+   rejected; commands run with the workspace as cwd, a timeout, a denylist, and
+   an environment stripped of API keys.
+3. `mini/loop.py` runs request → analyse → tool call → result → next step. It
+   stops on a final answer, `--max-steps`, the wall-clock limit, the same tool
+   call repeated more than twice, or too many failing tool calls.
+4. Transcripts land in `<workspace>/.freeagent/runs/<UTC timestamp>/`
+   (`transcript.json`, `result.md`) with secret values redacted.
+
+## GitHub integration (`freeagent mini`)
+
+GitHub access is part of the mini engine and is driven by `GITHUB_TOKEN`
+(a fine-grained token with **Contents** and **Administration** write access for
+anything that creates files or repositories). The token is never printed, never
+placed on a git command line, and is scrubbed from every tool result and log.
+
+### Access levels
+
+| Mode | What it allows |
+|---|---|
+| `read` (default) | listing repos, reading files and trees, listing branches |
+| `write` | + creating repositories, writing files, creating branches, local commits |
+| `push` | + pushing commits to GitHub |
+
+```bash
+freeagent mini "list my repositories and summarise the freeagent repo" -w ./work
+freeagent mini "save this project as a new private repo" -w ./work --github-mode push
+FREEAGENT_GITHUB_MODE=write freeagent mini "..."        # alternative to the flag
+```
+
+### Tools
+
+| Tool | Mode | Confirmation |
+|---|---|---|
+| `github_whoami` | read | — |
+| `github_list_repos` | read | — |
+| `github_repo_tree` | read | — |
+| `github_read_file` | read | — |
+| `github_list_branches` | read | — |
+| `git_status`, `git_diff` | read | — |
+| `github_create_branch` | write | — |
+| `git_create_branch` | write | — |
+| `git_commit` | write | — |
+| `github_write_file` | write | `confirm=true` only to overwrite an existing file |
+| `github_create_repo` | write | always `confirm=true` |
+| `git_push` | push | always `confirm=true` |
+| `github_save_project` | push | always `confirm=true` |
+
+`github_save_project` is the "save my work" tool: it creates the repository if
+needed (`auto_init=false` so the first push is not rejected), initialises git,
+commits everything, sets the remote and pushes.
+
+### Safety rules
+
+- Nothing is deleted: there is no delete/force-delete tool at all.
+- Overwriting an existing file needs `confirm=true`; the current content is
+  replaced, and the message says so.
+- Pushing needs `--github-mode push` **and** `confirm=true`.
+- `--github-mode write` is not implied by anything; the default is read-only.
+- Force push is possible only with an explicit `force=true` on `git_push`.
+
+## Multi-agent platform (`freeagent orchestrate`)
+
+A goal is decomposed into tasks, each task is executed by a specialist agent in a
+shared workspace, and every result is verified independently before the DAG
+advances. All models are free OpenRouter `:free` models; the run stops at a
+request/time/cost budget instead of overspending.
+
+```
+                        ┌──────────────┐
+    goal ──────────────▶│ Orchestrator │
+                        └──────┬───────┘
+          ┌──────────────┬─────┴──────┬────────────────┐
+          ▼              ▼            ▼                ▼
+    ┌───────────┐ ┌────────────┐ ┌──────────┐ ┌──────────────┐
+    │  Planner  │ │  Registry  │ │  Router  │ │  Resources   │
+    │ template/ │ │ 10 roles,  │ │ free-only│ │ requests,    │
+    │   llm     │ │ extensible │ │ + hints  │ │ time, $,     │
+    └─────┬─────┘ └─────┬──────┘ └────┬─────┘ │ concurrency  │
+          └─────────────┴──────┬──────┴───────┴──────┬───────┘
+                               ▼                     │
+                     ┌───────────────────┐           │
+                     │ Execution Engine  │◀──────────┘
+                     │ DAG levels +      │
+                     │ asyncio.gather    │
+                     └─────────┬─────────┘
+             ┌─────────────────┼──────────────────┐
+             ▼                 ▼                  ▼
+     ┌──────────────┐  ┌─────────────┐   ┌──────────────┐
+     │ AgentRuntime │  │ Verification│   │   Recovery   │
+     │ model + tools│  │ checks,     │   │ retry →      │
+     │ shared ws    │  │ optional LLM│   │ model → lead │
+     └──────┬───────┘  └─────────────┘   └──────────────┘
+            │
+   ┌────────┴───────────┬───────────────┬────────────────┐
+   ▼                    ▼               ▼                ▼
+Workspace          MessageBus     ProjectMemory     StateStore
+shared files,      task/result/   JSONL history     resume-safe
+per-agent scratch  review/alerts  of decisions      snapshot
+```
+
+| Component | Module | Responsibility |
+|---|---|---|
+| Orchestrator | `platform/orchestrator.py` | wires everything, runs a goal, saves state |
+| Agent Registry | `platform/registry.py`, `roles.py` | 10 built-in specialists, validated registration |
+| Model Router | `platform/router.py` | free-only catalog, role hints, failure-aware choice |
+| Communication | `platform/messaging.py` | task/result/review/alert messages, persisted |
+| Shared workspace | `platform/workspace.py` | one project tree, private scratch per agent, escape guard |
+| Execution engine | `platform/executor.py` | DAG levels, parallel levels, blocking on failure |
+| Verification | `platform/verification.py` | file/command/min-files checks + optional LLM critic |
+| Recovery | `platform/recovery.py` | fallback model → retry → escalate to Lead → abort |
+| Project memory | `platform/memory.py` | append-only decisions and results |
+| Resources | `platform/resources.py` | request, wall-clock, cost and concurrency caps |
+| Persistence | `platform/state.py` | atomic state snapshot for `--resume` |
+
+### Roles
+
+`lead`, `backend`, `frontend`, `mobile`, `game`, `design` (UI/UX), `research`,
+`qa`, `security`, `devops`. Each role is a data object (`AgentSpec`) with its own
+prompt, allowed tools, model hints and step budget.
+
+### Usage
+
+```bash
+# plan only, nothing executed
+freeagent orchestrate "build a todo REST API with deploy notes" -p ./demo --dry-run
+
+# real run: 12 model requests max, 2 agents in parallel, 3 steps per task
+freeagent orchestrate "build a temperature module with a pytest test" \
+  -p ./demo --max-requests 12 --max-steps 3 --parallel 2
+
+# resume an interrupted project, add an independent LLM review pass
+freeagent orchestrate "..." -p ./demo --resume --critic
+```
+
+### Execution rules
+
+- Levels of the dependency graph run in parallel; a failed task blocks its
+  dependents and the rest of that branch.
+- A task succeeds only if the agent finishes **and** its acceptance checks pass.
+  Tasks without acceptance criteria are reported as `unverified`, not "ok".
+- If a model stalls at the step limit but the artifacts satisfy the acceptance
+  checks, the task counts as done and says so in the summary.
+- `confirm=true` semantics from the GitHub tools still apply: the platform cannot
+  push or create repositories without an explicitly confirmed tool call.
+
+### Files a run leaves behind
+
+```
+<project>/.freeagent/platform/
+  state.json                # tasks, results, status (used by --resume)
+  memory.jsonl              # plan, results, failures, decisions, messages
+  transcripts/<task>-<agent>.jsonl   # every model step and tool output
+<project>/.freeagent/cache/models.json  # 24h free-model catalog cache
+```
+
+### Extending
+
+```python
+from freeagent.platform import AgentSpec, Orchestrator, ProjectWorkspace, builtin_registry
+
+registry = builtin_registry()
+registry.register(AgentSpec(
+    name="data", title="Data Engineer",
+    system_prompt="You build data pipelines with the standard library.",
+    tags=("data",),
+))
+orchestrator = Orchestrator(ProjectWorkspace("./demo"), registry=registry)
+```
+
+New checks implement `Check.run(root) -> CheckResult`; new planners implement
+`plan(goal) -> list[Task]`. Neither requires touching the executor.
+
+## Web platform (`freeagent serve`)
+
+The orchestrator wrapped in a self-hosted product: FastAPI backend, React 19 SPA,
+SQLite persistence and one sandboxed workspace per project.
+
+```bash
+pip install -r requirements.txt
+cd web && npm install && npm run build     # builds into freeagent/server/static
+cd .. && python -m freeagent serve --port 8000 --data-dir ./data
+```
+
+The admin password comes from `FREEAGENT_ADMIN_PASSWORD`; otherwise one is
+generated into `data/admin-password.txt` (mode 0600) and never printed. Open
+http://127.0.0.1:8000 and sign in as `admin`.
+
+### What you get
+
+- **Multi-project workspaces** — each project owns `data/projects/<id>/workspace`;
+  file tools, terminal and preview are all scoped to it.
+- **Live agent streaming** — plan, task and step events over SSE; the same events
+  are stored in SQLite, so a reloaded page shows the full run history.
+- **File explorer + editor** — tree, read/write, mkdir, rename, delete (needs
+  `confirm`), upload/download, size caps, binary detection, syntax highlighting.
+- **Restricted terminal** — program allowlist, no shell, path containment,
+  per-command timeout that also kills silent processes, live output.
+- **Preview** — starts `python -m http.server` (or your command) inside the
+  workspace and reverse-proxies it under the app's own origin.
+- **GitHub** — repositories, trees, files, branches, commits, diffs; commits
+  require an explicit `confirm`; push stays disabled unless the write mode allows it.
+- **Persistence and recovery** — runs, events, messages and settings live in
+  SQLite. Runs left `running` by a crash are marked `interrupted` on startup and
+  can be resumed without redoing finished tasks.
+- **Budgets** — requests per run, wall clock, steps per task, concurrent runs and
+  daily counters are enforced by the engine and shown in the dashboard.
+
+### Security model
+
+- Server-side sessions: HttpOnly + SameSite=Lax cookie (or `Authorization: Bearer`),
+  scrypt password hashes, per-client login rate limit.
+- Every file operation goes through `safe_join`, which resolves symlinks and
+  rejects anything outside the project workspace.
+- The terminal parses commands into argv and never uses a shell; `setsid` process
+  groups mean Stop also kills children.
+- Security headers (CSP, `X-Frame-Options`, `nosniff`) on every response.
+- `OPENROUTER_API_KEY` and `GITHUB_TOKEN` are read on the server only. The API
+  returns booleans and handles; a test asserts no secret ever appears in a response.
+
+### API map
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/auth/login` | session cookie |
+| GET/POST | `/api/projects` | list / create |
+| POST | `/api/plan` | preview a plan (no project, no model requests) |
+| POST | `/api/projects/{id}/runs` | start a run |
+| GET | `/api/runs/{id}/events` | SSE stream |
+| GET | `/api/runs/{id}/log` | recorded events as JSON |
+| POST | `/api/runs/{id}/stop` | cooperative cancel |
+| POST | `/api/projects/{id}/resume` \| `/retry` | continue after stop/failure |
+| GET/PUT/POST | `/api/projects/{id}/file` \| `tree` \| `mkdir` \| `rename` \| `delete` \| `upload` \| `download` | files |
+| POST | `/api/projects/{id}/terminal/execute` \| `terminal/stream` \| `terminal/stop` | terminal |
+| POST | `/api/projects/{id}/preview/start` \| `stop` | preview |
+| GET | `/api/models` \| `/api/models/budget` \| `/api/usage` | free catalog + budgets |
+| GET/POST | `/api/github/...` | read repo data, commit with `confirm` |
+| GET/PUT | `/api/settings` | theme, model pin, GitHub mode, critic |
+
+### Tests
+
+`python -m pytest -q` runs the whole suite (243 tests) with no network access and
+no API quota: model calls are scripted, everything else — orchestrator, executor,
+workspace, verification, SSE, persistence, recovery — is real.
+
+## Deploying Free-Ares (free tier)
+
+The platform is a single container: FastAPI serves the API and the built SPA.
+
+```bash
+# local / any VPS
+python -m freeagent serve --host 0.0.0.0 --port 8000 --data-dir ./data
+
+# container
+docker build -t free-ares . && docker run -p 8000:8000 \
+  -e OPENROUTER_API_KEY -e FREEAGENT_ADMIN_PASSWORD -v freeares:/data free-ares
+```
+
+`render.yaml` is a ready Render blueprint (free instance type, Docker runtime).
+Set `OPENROUTER_API_KEY` and `FREEAGENT_ADMIN_PASSWORD` as secrets; no paid plan
+is needed. Render's free instance has an ephemeral disk, so SQLite data resets
+on redeploy — attach a disk or point `FREEAGENT_DATA_DIR` at persistent storage
+if you need long-lived projects. `PORT` and `FREEAGENT_HOST` are honoured, so
+most PaaS free tiers work unchanged.
+
+Health: `GET /api/health` → `{"status":"ok","product":"Free-Ares",...}`.
 
 ## Adding a free provider
 
@@ -116,10 +410,22 @@ freeagent/
   models.py     # free-model registry + zero-cost guard
   prompt.py     # core policy + playbook loader
   agent.py      # SDK Agent/Conversation wiring
-  cli.py        # run / models / doctor / scaffold
+  cli.py        # run / mini / models / doctor / scaffold
+  platform/     # multi-agent orchestration (see below)
+  server/       # web platform: FastAPI app, jobs, sandbox, SQLite (see below)
+  mini/         # standalone engine: own loop, no SDK
+    client.py       # OpenRouter chat/completions + retries + cost
+    tools.py        # sandboxed file/command tools (+ optional GitHub group)
+    loop.py         # bounded agent loop + transcript saving
+    safety.py       # secret redaction + env hygiene
+    github.py       # GitHub REST client + read/write/push policy
+    gitlocal.py     # local git: status, diff, commit, branch, push
+    github_tools.py # GitHub tools, schemas, confirmations
   playbooks/    # per-domain guidance injected into the prompt
   templates/    # runnable starter projects
-tests/          # guard, prompt, CLI, scaffold, SDK wiring
+web/            # React + TypeScript SPA (builds into freeagent/server/static)
+tests/          # guard, prompt, CLI, scaffold, SDK wiring, mini engine, GitHub,
+                # platform orchestration and the web platform
 ```
 
 ## Honest limitations
@@ -127,6 +433,10 @@ tests/          # guard, prompt, CLI, scaffold, SDK wiring
 - You must supply at least one free API key, or run Ollama locally. Without a
   key, only `models`, `doctor`, and `scaffold` work.
 - Free tiers are rate-limited and can be slow; very large tasks may need retries.
+  OpenRouter allows 50 free-model requests per account per day. When that is
+  used up the run stops with a clear message (`freeagent doctor --live` tells
+  you if free models answer right now); no paid model is ever called, and the
+  project can be resumed after the reset.
 - Free models are less capable than frontier paid models. Keep tasks scoped.
 - Publishing to the Apple App Store / Google Play needs paid developer accounts
   (the one inherently paid step). The agent will flag this and never pay it.

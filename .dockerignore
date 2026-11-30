@@ -1,0 +1,10 @@
+.git
+.venv
+node_modules
+web/node_modules
+data
+projects
+.agent_tmp
+.agents
+**/__pycache__
+*.pyc
