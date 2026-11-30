@@ -393,6 +393,18 @@ most PaaS free tiers work unchanged.
 
 Health: `GET /api/health` → `{"status":"ok","product":"Free-Ares",...}`.
 
+### Verifying the live agent
+
+```bash
+freeagent doctor --live          # one real free-model request; exit 1 if unavailable
+FREEARES_URL=http://127.0.0.1:8000 FREEARES_PASSWORD=... python scripts/live_smoke.py
+```
+
+`live_smoke.py` logs in, creates a project, runs one real task end to end and
+prints the status, the model of every agent and the files produced. It never
+falls back to a paid model: if the free quota is used up it exits non-zero with
+the reason.
+
 ## Adding a free provider
 
 Edit `freeagent/models.py`:
