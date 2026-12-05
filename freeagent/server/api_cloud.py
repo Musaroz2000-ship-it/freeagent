@@ -1,4 +1,4 @@
-"""TaskCloud computer endpoints (status, wake, pause, previews)."""
+"""Cloud computer endpoints (status, wake, pause, previews)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..cloud.client import TaskCloudAuthError, TaskCloudBudgetError, TaskCloudError
+from ..cloud.errors import CloudBudgetError, CloudError
 from .deps import Services, get_current_user, services
 
 router = APIRouter(prefix="/api", tags=["cloud"])
@@ -19,14 +19,21 @@ class CloudExecBody(BaseModel):
 
 
 def _translate(exc: Exception) -> HTTPException:
-    if isinstance(exc, TaskCloudBudgetError):
+    if isinstance(exc, CloudBudgetError):
         return HTTPException(status_code=402, detail=str(exc))
-    if isinstance(exc, TaskCloudAuthError):
-        return HTTPException(status_code=400, detail=str(exc))
-    if isinstance(exc, TaskCloudError):
-        status = 402 if exc.status in {402} else 502
+    if isinstance(exc, CloudError):
+        if exc.status in {401, 403}:
+            return HTTPException(status_code=400, detail=str(exc))
+        status = 402 if exc.status == 402 else 502
         return HTTPException(status_code=status, detail=str(exc))
-    return HTTPException(status_code=502, detail=f"TaskCloud error: {type(exc).__name__}: {exc}")
+    return HTTPException(status_code=502, detail=f"cloud error: {type(exc).__name__}: {exc}")
+
+
+def _not_configured(svc: Services) -> str:
+    backend = getattr(svc.cloud, "backend", None)
+    if backend is None:
+        return "cloud is not configured"
+    return f"{backend.label} is not configured ({backend.api_key_env})"
 
 
 @router.get("/cloud")
@@ -59,11 +66,11 @@ def ensure_cloud(
     project = svc.project_for(project_id, user)
     workspace = svc.projects.workspace_dir(project.id)
     if svc.cloud is None or not getattr(svc.cloud, "enabled", False):
-        raise HTTPException(status_code=400, detail="TaskCloud is not configured (TASKCLOUD_API_KEY)")
+        raise HTTPException(status_code=400, detail=_not_configured(svc))
     try:
         computer = svc.cloud.for_project(project.id, workspace)
         sandbox = computer.ensure_running()
-    except (TaskCloudError, TaskCloudBudgetError) as exc:
+    except CloudError as exc:
         raise _translate(exc) from None
     return {
         "ok": True,
@@ -84,11 +91,11 @@ def exec_cloud(
     project = svc.project_for(project_id, user)
     workspace = svc.projects.workspace_dir(project.id)
     if svc.cloud is None or not getattr(svc.cloud, "enabled", False):
-        raise HTTPException(status_code=400, detail="TaskCloud is not configured (TASKCLOUD_API_KEY)")
+        raise HTTPException(status_code=400, detail=_not_configured(svc))
     try:
         computer = svc.cloud.for_project(project.id, workspace)
         result = computer.exec(body.command, cwd=body.cwd, timeout_seconds=body.timeout_seconds)
-    except (TaskCloudError, TaskCloudBudgetError) as exc:
+    except CloudError as exc:
         raise _translate(exc) from None
     return {
         "ok": result.ok,
@@ -110,9 +117,9 @@ def pause_cloud(
     project = svc.project_for(project_id, user)
     workspace = svc.projects.workspace_dir(project.id)
     if svc.cloud is None:
-        raise HTTPException(status_code=400, detail="TaskCloud is not configured")
+        raise HTTPException(status_code=400, detail=_not_configured(svc))
     try:
         result = svc.cloud.pause(project.id, workspace)
-    except TaskCloudError as exc:
+    except CloudError as exc:
         raise _translate(exc) from None
     return result

@@ -2,9 +2,11 @@
 
 Этот документ описывает запуск **существующего** Free-Ares: веб-платформа и
 API остаются основой, Telegram-бот — только фронтенд к тому же движку, а
-TaskCloud — облачный Linux-компьютер для агентов.
+TaskCloud — облачный Linux-компьютер для агентов. Если нужен E2B вместо
+TaskCloud, используйте [`docs/e2b-cloud-setup.md`](e2b-cloud-setup.md); Telegram,
+API и инструменты агентов остаются теми же.
 
-> Статус проверки в этом репозитории: `283` автотеста проходят, сервер
+> Статус проверки в этом репозитории: `300` автотестов проходят, сервер
 > стартует, локальный логин и `/api/health` проверены. Живые Telegram и
 > TaskCloud **не проверялись** без реальных `TELEGRAM_BOT_TOKEN` и
 > `TASKCLOUD_API_KEY`. Не считайте интеграцию рабочей, пока не выполните
@@ -19,6 +21,7 @@ TaskCloud — облачный Linux-компьютер для агентов.
 | `TELEGRAM_BOT_TOKEN` | @BotFather в Telegram | да для бота |
 | Ваш numeric Telegram ID | @userinfobot | да для allowlist |
 | `TASKCLOUD_API_KEY` | кабинет TaskCloud → API keys | да для облачного ПК |
+| `E2B_API_KEY` | E2B Dashboard → API keys | альтернатива TaskCloud |
 | `GITHUB_TOKEN` | GitHub → Settings → Developer settings | нет, для GitHub-инструментов |
 | Домен + HTTPS | Caddy/Nginx/платформа | для публичного доступа к веб-UI |
 
@@ -324,7 +327,7 @@ sudo systemctl status free-ares free-ares-telegram
 
 Выполняйте по порядку и фиксируйте результат:
 
-1. `python -m pytest -q` → `283 passed`.
+1. `python -m pytest -q` → `300 passed`.
 2. `python scripts/preflight_telegram_taskcloud.py` → нет `FAIL`.
 3. `curl /api/health` → `cloud_configured: true`.
 4. Telegram: `/start`, `/plan`, `/new`, текстовая задача, `/status`, `/files`.

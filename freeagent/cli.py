@@ -346,11 +346,23 @@ def _cmd_telegram(args: argparse.Namespace) -> int:
 
 
 def _cmd_cloud(args: argparse.Namespace) -> int:
-    from .cloud import CloudService
+    from .cloud import CloudService, CloudServiceConfig
 
-    service = CloudService(args.data_dir or os.getenv("FREEAGENT_DATA_DIR") or "data")
+    config = CloudServiceConfig.from_env()
+    if getattr(args, "backend", None):
+        config.backend = args.backend
+        if args.backend != "auto":
+            key_name = "TASKCLOUD_API_KEY" if args.backend == "taskcloud" else "E2B_API_KEY"
+            enabled = os.getenv("FREEAGENT_CLOUD_ENABLED", "1").strip().lower()
+            if enabled not in {"0", "false", "no", "off", ""}:
+                config.enabled = bool(os.getenv(key_name))
+    service = CloudService(args.data_dir or os.getenv("FREEAGENT_DATA_DIR") or "data", config=config)
     if not service.enabled:
-        print("TaskCloud is not configured: set TASKCLOUD_API_KEY (free plan, no card).", file=sys.stderr)
+        print(
+            f"{service.backend.label} is not configured: set {service.backend.api_key_env} "
+            "or FREEAGENT_CLOUD_BACKEND=taskcloud|e2b.",
+            file=sys.stderr,
+        )
         return 2
     if args.project:
         project_dir = Path(args.project).resolve()
@@ -471,10 +483,16 @@ def build_parser() -> argparse.ArgumentParser:
     telegram.add_argument("--allowed-ids", default=None, help="comma-separated Telegram IDs allowed to use the bot")
     telegram.set_defaults(func=_cmd_telegram)
 
-    cloud = sub.add_parser("cloud", help="inspect or pause the TaskCloud computer")
+    cloud = sub.add_parser("cloud", help="inspect or pause the cloud computer (TaskCloud or E2B)")
     cloud.add_argument("action", choices=("status", "ensure", "pause"), nargs="?", default="status")
     cloud.add_argument("-p", "--project", default=None, help="local project directory")
     cloud.add_argument("--data-dir", default=None, help="FreeAgent data directory (budget state)")
+    cloud.add_argument(
+        "--backend",
+        choices=("auto", "taskcloud", "e2b"),
+        default=None,
+        help="cloud provider for this command (default: FREEAGENT_CLOUD_BACKEND or auto)",
+    )
     cloud.set_defaults(func=_cmd_cloud)
 
     scaffold = sub.add_parser("scaffold", help="copy a starter template")

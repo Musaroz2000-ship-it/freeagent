@@ -15,12 +15,12 @@ models and free services.
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .            # also installs openhands-sdk / openhands-tools
-python -m pytest -q         # 283 tests, no network or API key needed
+python -m pytest -q         # 300 tests, no network or API key needed
 freeagent serve --port 8000 --data-dir ./data   # web platform (needs `cd web && npm run build` once)
 freeagent doctor            # environment + provider check
 freeagent models --refresh  # live OpenRouter free models
 freeagent telegram         # Telegram bot (needs TELEGRAM_BOT_TOKEN + allowed IDs)
-freeagent cloud status     # TaskCloud account / free hours
+freeagent cloud status     # selected cloud provider / free hours
 freeagent cloud status -p ./projects/demo
 freeagent orchestrate "goal" -p ./demo --dry-run   # multi-agent plan only
 freeagent orchestrate "goal" -p ./demo --max-requests 12 --max-steps 3
@@ -61,14 +61,20 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   Invariants: every path goes through `safe_join`; the terminal never uses a
   shell; secrets never leave the server (tests assert this); runs are cancelled
   and joined on shutdown.
-- `freeagent/cloud/` — TaskCloud free-computer integration. `client.py` (stdlib
-  REST client, retries, provider error mapping), `budget.py` (persisted free-hour
-  meter, reserve, paid-plan refusal), `manager.py` (one sandbox per project,
-  auto-create/resume/pause, bootstrap, file sync, ports, logs), `tools.py`
-  (`cloud_*` tools for the agent), `service.py` (env config + per-project cache).
-  Invariants: free plan only (`TASKCLOUD_ALLOW_PAID` is the explicit override),
-  `size=default`, `always_on=false`, auto-pause on, never start below the
-  reserve, pause every VM on server shutdown, never log the API key.
+- `freeagent/cloud/` — cloud-computer integration with two interchangeable
+  backends: TaskCloud (stdlib REST, default) and E2B (official `e2b` SDK,
+  optional extra). `backends/` holds both adapters; `client.py` is the TaskCloud
+  REST client, `budget.py` the persisted free-hour meter, `manager.py` one
+  sandbox per project, `tools.py` the `cloud_*` tools, `service.py` provider
+  selection + per-project cache, `errors.py` shared `CloudError` types.
+  TaskCloud invariants: free plan only (`TASKCLOUD_ALLOW_PAID` is the explicit
+  override), `size=default`, `always_on=false`, auto-pause on, never start
+  below the reserve. Both backends pause every known VM on server shutdown and
+  never log either API key.
+  `FREEAGENT_CLOUD_BACKEND=auto|taskcloud|e2b`; `auto` prefers TaskCloud when
+  both keys exist. E2B uses `lifecycle.on_timeout=pause`, a 1-hour default
+  session, and `budget-e2b.json`; state files carry `provider` so switching
+  never reuses the wrong sandbox id. Setup: `docs/e2b-cloud-setup.md`.
 - `freeagent/telegram/` — Telegram front-end. `client.py` (Bot API over stdlib),
   `api.py` (Free-Ares REST client with session login), `state.py` (per-chat
   project/run), `bot.py` (commands, progress watcher, uploads, inline buttons).
@@ -79,8 +85,8 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   code-debug, github, automation). Packaged as package data.
 - `freeagent/templates/` — runnable starter projects copied by `scaffold`.
 - `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform,
-  `test_server_*` (web platform), `test_cloud`, `test_telegram` and
-  `test_integration_telegram_flow` (Telegram → API → engine → TaskCloud).
+  `test_server_*` (web platform), `test_cloud`, `test_e2b`, `test_telegram` and
+  `test_integration_telegram_flow` (Telegram → API → engine → cloud computer).
   `tests/conftest.py` provides `ScriptedModel`, which replaces only the OpenRouter
   HTTP call; the agent loop, tools and executor under test are real.
 
@@ -103,10 +109,11 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
 - Free OpenRouter quota is 50 requests/day per account. `DailyQuota`
   (`platform/quota.py`, `FREEAGENT_DAILY_REQUESTS`) refuses new runs and further
   steps at the limit; `ResourceManager` calls it on every request.
-- TaskCloud free plan: 20 one-time `default` hours. The budget meter is
-  `<data>/cloud/budget.json`; per-project sandbox state is
-  `<project>/.freeagent/cloud.json`. Cloud tests use `FakeTaskCloud` and never
-  touch the network. Do not set `TASKCLOUD_ALLOW_PAID=1` in tests or CI.
+- TaskCloud free plan: 20 one-time `default` hours. Its budget meter is
+  `<data>/cloud/budget.json`; E2B uses `<data>/cloud/budget-e2b.json`. Per-project
+  sandbox state is `<project>/.freeagent/cloud.json` with a `provider` field.
+  Cloud tests use `FakeTaskCloud`/`FakeSandbox` and never touch the network.
+  Do not set `TASKCLOUD_ALLOW_PAID=1` in tests or CI.
 - Telegram tests use `FakeTelegram`/`FakeAPI`; the integration test bridges
   `FreeAgentAPI` to a real FastAPI `TestClient` and scripts only the model.
 - Free OpenRouter quota is 50 requests/day per account. A platform run spends one

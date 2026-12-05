@@ -1,8 +1,10 @@
-"""Project-scoped TaskCloud computer: create, wake, run, sync, pause.
+"""Project-scoped cloud computer: create, wake, run, sync, pause.
 
-One sandbox per project. The sandbox id lives in the project's
-``.freeagent/cloud.json`` so a restart, a new Telegram message or a web reload
-reuses the same machine instead of creating (and paying for) another one.
+One sandbox per project. The sandbox id and the provider name live in the
+project's ``.freeagent/cloud.json`` so a restart, a new Telegram message or a
+web reload reuses the same machine instead of creating (and paying for) another
+one. Switching providers discards the old id instead of addressing it with the
+wrong backend.
 """
 
 from __future__ import annotations
@@ -18,8 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .backends import CloudBackend, TaskCloudBackend
 from .budget import CloudBudget
-from .client import ExecResult, TaskCloudClient, TaskCloudError
+from .client import ExecResult, TaskCloudClient
+from .errors import CloudError
 
 APP_DIR = "/home/user/app"
 HOME_DIR = "/home/user"
@@ -84,7 +88,7 @@ class CloudComputer:
 
     def __init__(
         self,
-        client: TaskCloudClient,
+        client: CloudBackend | TaskCloudClient,
         budget: CloudBudget,
         state_path: str | Path,
         *,
@@ -93,7 +97,7 @@ class CloudComputer:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self.client = client
+        self.backend = TaskCloudBackend(client) if isinstance(client, TaskCloudClient) else client
         self.budget = budget
         self.state_path = Path(state_path)
         self.project_id = project_id
@@ -107,6 +111,7 @@ class CloudComputer:
             "previews": {},
             "created_at": None,
             "bootstrap_at": None,
+            "provider": self.backend.name,
         }
         self._load()
 
@@ -116,7 +121,16 @@ class CloudComputer:
         try:
             data = json.loads(self.state_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                # State files written before the provider field existed belong
+                # to TaskCloud, the only backend at that time.
+                saved_provider = data.get("provider") or "taskcloud"
+                if saved_provider != self.backend.name:
+                    data = {
+                        "provider": self.backend.name,
+                        "created_at": data.get("created_at"),
+                    }
                 self._state.update(data)
+                self._state["provider"] = self.backend.name
         except (OSError, json.JSONDecodeError):
             pass
 
@@ -143,8 +157,8 @@ class CloudComputer:
         if not force and not self.budget.limits_due():
             return
         try:
-            limits = self.client.limits()
-        except TaskCloudError as exc:
+            limits = self.backend.limits()
+        except CloudError as exc:
             self.budget.record_provider_error(exc)
             raise
         self.budget.refresh_limits(limits, force=True)
@@ -170,7 +184,7 @@ class CloudComputer:
                     state = "paused"
                 if state == "paused":
                     self._emit("cloud_resume", sandbox_id=sandbox.get("id"))
-                    resumed = self.client.resume_sandbox(str(sandbox.get("id")))
+                    resumed = self.backend.resume_sandbox(str(sandbox.get("id")))
                     if not resumed or not resumed.get("state"):
                         resumed = self._wait_state(str(sandbox.get("id")), {"running"}, 90)
                     self.budget.note_running(str(resumed.get("id") or sandbox.get("id")))
@@ -188,8 +202,8 @@ class CloudComputer:
         if not sandbox_id:
             return None
         try:
-            return self.client.get_sandbox(str(sandbox_id))
-        except TaskCloudError as exc:
+            return self.backend.get_sandbox(str(sandbox_id))
+        except CloudError as exc:
             if exc.status == 404:
                 self._state["sandbox_id"] = None
                 self._state["state"] = "deleted"
@@ -204,7 +218,7 @@ class CloudComputer:
         labels = {"app": "free-agents"}
         if self.project_id:
             labels["project"] = self.project_id[:60]
-        sandbox = self.client.create_sandbox(
+        sandbox = self.backend.create_sandbox(
             template=self.config.template,
             size=self.config.size,
             name=f"freeagent-{self.project_id or 'project'}"[:120],
@@ -215,8 +229,8 @@ class CloudComputer:
         )
         if self.config.spend_limit_usd is not None:
             try:
-                self.client.set_spend_limit(self.config.spend_limit_usd)
-            except TaskCloudError:
+                self.backend.set_spend_limit(self.config.spend_limit_usd)
+            except CloudError:
                 pass
         self._remember(sandbox, created=True)
         self.budget.note_running(str(sandbox.get("id") or ""))
@@ -230,6 +244,7 @@ class CloudComputer:
         self._state["sandbox_id"] = sandbox_id
         self._state["state"] = sandbox.get("state") or self._state.get("state")
         self._state["last_seen_at"] = self._clock()
+        self._state["provider"] = self.backend.name
         if created or not self._state.get("created_at"):
             self._state["created_at"] = self._clock()
         for port in sandbox.get("ports") or []:
@@ -241,7 +256,7 @@ class CloudComputer:
         deadline = time.monotonic() + timeout
         sandbox: dict[str, Any] = {}
         while time.monotonic() < deadline:
-            sandbox = self.client.get_sandbox(sandbox_id)
+            sandbox = self.backend.get_sandbox(sandbox_id)
             if str(sandbox.get("state")) in states:
                 return sandbox
             time.sleep(0.5)
@@ -252,7 +267,7 @@ class CloudComputer:
             if not force and self._state.get("bootstrap_at"):
                 return {"ok": True, "skipped": True, "detail": "already bootstrapped"}
             sandbox = self.ensure_running()
-            result = self.client.exec(
+            result = self.backend.exec(
                 str(sandbox.get("id")),
                 command=BOOTSTRAP_SCRIPT,
                 cwd=HOME_DIR,
@@ -273,7 +288,7 @@ class CloudComputer:
             if not sandbox_id:
                 return {"ok": True, "state": "absent"}
             try:
-                sandbox = self.client.pause_sandbox(str(sandbox_id))
+                sandbox = self.backend.pause_sandbox(str(sandbox_id))
             finally:
                 self.budget.note_paused()
             self._remember(sandbox)
@@ -286,7 +301,7 @@ class CloudComputer:
             if not sandbox_id:
                 return {"ok": True, "state": "absent"}
             try:
-                self.client.delete_sandbox(str(sandbox_id))
+                self.backend.delete_sandbox(str(sandbox_id))
             finally:
                 self.budget.note_paused()
             self._state.update({"sandbox_id": None, "state": "deleted", "previews": {}})
@@ -308,14 +323,14 @@ class CloudComputer:
         remote_cwd = safe_remote_path(cwd or self.config.app_dir)
         self._emit("cloud_exec", command=command[:300], cwd=remote_cwd)
         try:
-            result = self.client.exec(
+            result = self.backend.exec(
                 str(sandbox.get("id")),
                 command=command,
                 cwd=remote_cwd,
                 timeout_seconds=timeout_seconds,
                 background=background,
             )
-        except TaskCloudError as exc:
+        except CloudError as exc:
             self.budget.record_provider_error(exc)
             raise
         self.budget.note_running(str(sandbox.get("id")))
@@ -330,7 +345,7 @@ class CloudComputer:
     def write_file(self, path: str, content: str | bytes) -> dict[str, Any]:
         sandbox = self.ensure_running()
         remote = safe_remote_path(path, root=self.config.app_dir)
-        self.client.write_file(str(sandbox.get("id")), remote, content)
+        self.backend.write_file(str(sandbox.get("id")), remote, content)
         self.budget.note_running(str(sandbox.get("id")))
         size = len(content.encode("utf-8")) if isinstance(content, str) else len(content)
         self._emit("cloud_file", action="write", path=remote, size=size)
@@ -339,29 +354,29 @@ class CloudComputer:
     def read_file(self, path: str) -> str:
         sandbox = self.ensure_running()
         remote = safe_remote_path(path, root=self.config.app_dir)
-        raw = self.client.read_file(str(sandbox.get("id")), remote)
+        raw = self.backend.read_file(str(sandbox.get("id")), remote)
         self.budget.note_running(str(sandbox.get("id")))
         return raw.decode("utf-8", errors="replace")
 
     def list_files(self, path: str = ".", *, recursive: bool = False) -> list[dict[str, Any]]:
         sandbox = self.ensure_running()
         remote = safe_remote_path(path, root=self.config.app_dir)
-        entries = self.client.list_files(str(sandbox.get("id")), remote, recursive=recursive)
+        entries = self.backend.list_files(str(sandbox.get("id")), remote, recursive=recursive)
         self.budget.note_running(str(sandbox.get("id")))
         return entries
 
     def logs(self, command_id: str | None = None) -> Any:
         sandbox = self.ensure_running()
         if command_id:
-            info: Any = self.client.get_command(str(sandbox.get("id")), command_id)
+            info: Any = self.backend.get_command(str(sandbox.get("id")), command_id)
         else:
-            info = self.client.commands(str(sandbox.get("id")))
+            info = self.backend.commands(str(sandbox.get("id")))
         self.budget.note_running(str(sandbox.get("id")))
         return info
 
     def expose_port(self, port: int, *, visibility: str = "public") -> dict[str, Any]:
         sandbox = self.ensure_running()
-        info = self.client.expose_port(str(sandbox.get("id")), int(port), visibility=visibility)
+        info = self.backend.expose_port(str(sandbox.get("id")), int(port), visibility=visibility)
         url = str(info.get("url") or "")
         if url:
             self._state.setdefault("previews", {})[str(port)] = url
@@ -436,7 +451,7 @@ class CloudComputer:
                 break
             relative = path.relative_to(root).as_posix()
             remote = safe_remote_path(posixpath.join(remote_root, relative))
-            self.client.write_file(str(sandbox.get("id")), remote, path.read_bytes())
+            self.backend.write_file(str(sandbox.get("id")), remote, path.read_bytes())
             uploaded += 1
             total += size
         self.budget.note_running(str(sandbox.get("id")))
@@ -453,7 +468,7 @@ class CloudComputer:
         sandbox = self.ensure_running()
         remote_root = safe_remote_path(remote_dir)
         root = Path(local_root).resolve()
-        entries = self.client.list_files(str(sandbox.get("id")), remote_root, recursive=recursive)
+        entries = self.backend.list_files(str(sandbox.get("id")), remote_root, recursive=recursive)
         pulled = 0
         skipped: list[str] = []
         for entry in entries:
@@ -475,7 +490,7 @@ class CloudComputer:
             target = (root / relative).resolve()
             if target != root and root not in target.parents:
                 continue
-            raw = self.client.read_file(str(sandbox.get("id")), remote_path)
+            raw = self.backend.read_file(str(sandbox.get("id")), remote_path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
             pulled += 1
@@ -490,19 +505,20 @@ class CloudComputer:
         sandbox_id = self._state.get("sandbox_id")
         if sandbox_id:
             try:
-                sandbox = self.client.get_sandbox(str(sandbox_id))
-            except TaskCloudError as exc:
+                sandbox = self.backend.get_sandbox(str(sandbox_id))
+            except CloudError as exc:
                 error = str(exc)
         if sandbox:
             self._remember(sandbox)
         usage = None
         if refresh_usage:
             try:
-                usage = self.client.usage()
-            except TaskCloudError as exc:
+                usage = self.backend.usage()
+            except CloudError as exc:
                 error = error or str(exc)
         return {
             "enabled": True,
+            "provider": self.backend.name,
             "sandbox_id": (sandbox or {}).get("id") or sandbox_id,
             "state": (sandbox or {}).get("state") or self._state.get("state"),
             "size": (sandbox or {}).get("size") or self.config.size,

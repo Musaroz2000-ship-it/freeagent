@@ -1,4 +1,4 @@
-"""TaskCloud spending guard.
+"""Cloud-computer spending guard.
 
 The free plan is a one-time pool of 20 ``default``-size hours. FreeAgent must
 never silently move to a paid plan or leave a VM running while nobody uses it.
@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .client import TaskCloudBudgetError, TaskCloudError
+from .client import TaskCloudBudgetError
+from .errors import CloudError
 
 FREE_HOURS_DEFAULT = 20.0
 RESERVE_HOURS_DEFAULT = 0.25
@@ -32,10 +33,11 @@ class CloudBudgetConfig:
     allow_paid: bool = False
     idle_timeout: int = 120
     limits_ttl: float = 60.0
+    provider: str = "TaskCloud"
 
 
 class CloudBudget:
-    """Persisted meter for TaskCloud free hours and session length."""
+    """Persisted meter for free hours and session length of the selected backend."""
 
     def __init__(
         self,
@@ -195,7 +197,7 @@ class CloudBudget:
             plan = self._state.get("plan")
             if plan and plan != "free" and not self.config.allow_paid:
                 raise TaskCloudBudgetError(
-                    f"TaskCloud account plan is {plan!r}, not the free plan. "
+                    f"{self.config.provider} account plan is {plan!r}, not the free plan. "
                     "FreeAgent refuses to use a paid plan. Set TASKCLOUD_ALLOW_PAID=1 "
                     "only if you explicitly accept the charges.",
                     code="paid_plan_refused",
@@ -203,21 +205,21 @@ class CloudBudget:
             limits = self._state.get("limits") or {}
             if starting and limits.get("can_create") is False:
                 raise TaskCloudBudgetError(
-                    "TaskCloud reports that a new sandbox cannot be created now "
+                    f"{self.config.provider} reports that a new sandbox cannot be created now "
                     "(plan limit or free hours exhausted).",
                     code="cannot_create",
                 )
             remaining = self.remaining_hours()
             if remaining <= self.config.reserve_hours:
                 raise TaskCloudBudgetError(
-                    f"TaskCloud free hours are almost exhausted ({remaining:.2f} h left, "
+                    f"{self.config.provider} free hours are almost exhausted ({remaining:.2f} h left, "
                     f"reserve {self.config.reserve_hours:.2f} h). Pause or delete the sandbox; "
                     "no paid plan will be started.",
                     code="free_hours_reserve",
                 )
             if self.session_seconds() >= self.config.max_session_seconds:
                 raise TaskCloudBudgetError(
-                    f"TaskCloud session exceeded {self.config.max_session_seconds / 60:.0f} minutes. "
+                    f"{self.config.provider} session exceeded {self.config.max_session_seconds / 60:.0f} minutes. "
                     "Pause the computer and start a new task to stay inside the free budget.",
                     code="session_too_long",
                 )
@@ -246,7 +248,7 @@ class CloudBudget:
                 "checked_at": self._state.get("limits_checked_at"),
             }
 
-    def record_provider_error(self, exc: TaskCloudError) -> None:
+    def record_provider_error(self, exc: CloudError) -> None:
         with self._lock:
             if exc.code in {"free_hours_exhausted", "spend_limit_reached", "payment_required"}:
                 self._state["free_hours_remaining"] = 0.0

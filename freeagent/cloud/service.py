@@ -1,4 +1,9 @@
-"""Cloud service container: one TaskCloud account, one computer per project."""
+"""Cloud service container: one account, one computer per project.
+
+TaskCloud remains the default. Set ``FREEAGENT_CLOUD_BACKEND=e2b`` (or provide
+only ``E2B_API_KEY`` with ``auto``) to use the E2B adapter instead. The rest of
+Free-Ares keeps talking to :class:`CloudComputer` and the ``cloud_*`` tools.
+"""
 
 from __future__ import annotations
 
@@ -8,8 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .backends import E2BBackend, TaskCloudBackend
 from .budget import CloudBudget, CloudBudgetConfig
-from .client import TaskCloudClient, TaskCloudError
+from .client import TaskCloudClient
+from .errors import CloudError
 from .manager import CloudComputer, CloudConfig
 from .tools import CloudTools
 
@@ -35,9 +42,21 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_optional_int(name: str) -> int | None:
+    raw = os.getenv(name)
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 @dataclass
 class CloudServiceConfig:
     enabled: bool = False
+    backend: str = "auto"
     template: str = "base"
     size: str = "default"
     idle_timeout: int = 120
@@ -52,6 +71,12 @@ class CloudServiceConfig:
     max_file_bytes: int = 1024 * 1024
     bootstrap: bool = True
     probe_preview: bool = True
+    e2b_template: str = "base"
+    e2b_session_seconds: int = 3600
+    e2b_free_hours: float = 20.0
+    e2b_cpu_count: int | None = None
+    e2b_memory_mb: int | None = None
+    e2b_bootstrap: bool = False
 
     @classmethod
     def from_env(cls) -> "CloudServiceConfig":
@@ -62,8 +87,20 @@ class CloudServiceConfig:
         if size != "default" and not allow_paid:
             size = "default"
         spend = _env_float("TASKCLOUD_SPEND_LIMIT_USD", 0.0)
+        requested = os.getenv("FREEAGENT_CLOUD_BACKEND", "auto").strip().lower()
+        if requested not in {"auto", "taskcloud", "e2b"}:
+            requested = "auto"
+        taskcloud_key = bool(os.getenv("TASKCLOUD_API_KEY"))
+        e2b_key = bool(os.getenv("E2B_API_KEY"))
+        selected = requested
+        if selected == "auto":
+            selected = "taskcloud" if taskcloud_key else ("e2b" if e2b_key else "taskcloud")
+        enabled = _env_bool("FREEAGENT_CLOUD_ENABLED", True) and (
+            taskcloud_key if selected == "taskcloud" else e2b_key
+        )
         return cls(
-            enabled=_env_bool("FREEAGENT_CLOUD_ENABLED", True) and bool(os.getenv("TASKCLOUD_API_KEY")),
+            enabled=enabled,
+            backend=requested,
             template=os.getenv("TASKCLOUD_TEMPLATE", "base").strip() or "base",
             size=size,
             idle_timeout=max(60, _env_int("TASKCLOUD_IDLE_SECONDS", 120)),
@@ -78,6 +115,14 @@ class CloudServiceConfig:
             max_file_bytes=_env_int("TASKCLOUD_MAX_FILE_BYTES", 1024 * 1024),
             bootstrap=_env_bool("TASKCLOUD_BOOTSTRAP", True),
             probe_preview=_env_bool("TASKCLOUD_PROBE_PREVIEW", True),
+            e2b_template=os.getenv("E2B_TEMPLATE", "base").strip() or "base",
+            e2b_session_seconds=max(
+                60, min(86400, _env_int("E2B_SESSION_SECONDS", 3600))
+            ),
+            e2b_free_hours=_env_float("E2B_FREE_HOURS", 20.0),
+            e2b_cpu_count=_env_optional_int("E2B_CPU_COUNT"),
+            e2b_memory_mb=_env_optional_int("E2B_MEMORY_MB"),
+            e2b_bootstrap=_env_bool("E2B_BOOTSTRAP", False),
         )
 
 
@@ -91,37 +136,72 @@ class CloudService:
         config: CloudServiceConfig | None = None,
         client: TaskCloudClient | None = None,
         budget: CloudBudget | None = None,
+        backend: Any = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.config = config or CloudServiceConfig.from_env()
-        self.client = client or TaskCloudClient()
+        self.backend = backend or self._make_backend(client)
+        # Kept for callers that used the old TaskCloud-only attribute.
+        self.client = getattr(self.backend, "client", None)
+        provider = self.backend.label
+        is_e2b = self.backend.name == "e2b"
+        free_hours = self.config.free_hours if not is_e2b else self.config.e2b_free_hours
+        max_session = self.config.max_session_seconds if not is_e2b else float(self.config.e2b_session_seconds)
+        budget_name = "budget.json" if not is_e2b else f"budget-{self.backend.name}.json"
         self.budget = budget or CloudBudget(
-            self.data_dir / "cloud" / "budget.json",
+            self.data_dir / "cloud" / budget_name,
             config=CloudBudgetConfig(
-                free_hours=self.config.free_hours,
+                free_hours=free_hours,
                 reserve_hours=self.config.reserve_hours,
-                max_session_seconds=self.config.max_session_seconds,
+                max_session_seconds=max_session,
                 allow_paid=self.config.allow_paid,
                 idle_timeout=self.config.idle_timeout,
+                provider=provider,
             ),
         )
         self._computers: dict[str, CloudComputer] = {}
         self._lock = threading.RLock()
 
+    def _make_backend(self, client: TaskCloudClient | None) -> Any:
+        if client is not None:
+            return TaskCloudBackend(client)
+        name = self.config.backend
+        if name == "auto":
+            if os.getenv("TASKCLOUD_API_KEY"):
+                name = "taskcloud"
+            elif os.getenv("E2B_API_KEY"):
+                name = "e2b"
+            else:
+                name = "taskcloud"
+        if name == "e2b":
+            return E2BBackend(
+                template=self.config.e2b_template,
+                session_seconds=self.config.e2b_session_seconds,
+                idle_timeout=self.config.idle_timeout,
+                cpu_count=self.config.e2b_cpu_count,
+                memory_mb=self.config.e2b_memory_mb,
+            )
+        return TaskCloudBackend()
+
     @property
     def enabled(self) -> bool:
-        return bool(self.config.enabled and self.client.configured)
+        return bool(self.config.enabled and self.backend.configured)
+
+    @property
+    def provider(self) -> str:
+        return self.backend.name
 
     def _cloud_config(self) -> CloudConfig:
+        is_e2b = self.backend.name == "e2b"
         return CloudConfig(
-            template=self.config.template,
+            template=self.config.e2b_template if is_e2b else self.config.template,
             size=self.config.size,
             idle_timeout=self.config.idle_timeout,
             ttl_seconds=self.config.ttl_seconds,
             max_sync_files=self.config.max_sync_files,
             max_sync_bytes=self.config.max_sync_bytes,
             max_file_bytes=self.config.max_file_bytes,
-            bootstrap=self.config.bootstrap,
+            bootstrap=self.config.e2b_bootstrap if is_e2b else self.config.bootstrap,
             probe_preview=self.config.probe_preview,
             spend_limit_usd=self.config.spend_limit_usd,
         )
@@ -138,7 +218,7 @@ class CloudService:
             computer = self._computers.get(project_id)
             if computer is None:
                 computer = CloudComputer(
-                    self.client,
+                    self.backend,
                     self.budget,
                     workspace / ".freeagent" / "cloud.json",
                     project_id=project_id,
@@ -165,25 +245,42 @@ class CloudService:
         if not self.enabled:
             return {
                 "enabled": False,
-                "reason": "TASKCLOUD_API_KEY is not set or cloud access is disabled",
+                "provider": self.backend.name,
+                "reason": (
+                    f"{self.backend.label} is not configured: set {self.backend.api_key_env} "
+                    f"or choose FREEAGENT_CLOUD_BACKEND=taskcloud|e2b"
+                ),
                 "budget": self.budget.summary(),
             }
         computer = self.for_project(project_id, workspace)
         try:
-            return computer.status(refresh_usage=refresh_usage)
-        except TaskCloudError as exc:
-            return {"enabled": True, "error": str(exc), "budget": self.budget.summary()}
+            result = computer.status(refresh_usage=refresh_usage)
+        except CloudError as exc:
+            return {
+                "enabled": True,
+                "provider": self.backend.name,
+                "error": str(exc),
+                "budget": self.budget.summary(),
+            }
+        result.setdefault("provider", self.backend.name)
+        return result
 
     def account(self) -> dict[str, Any]:
-        summary: dict[str, Any] = {"enabled": self.enabled, "budget": self.budget.summary()}
+        summary: dict[str, Any] = {
+            "enabled": self.enabled,
+            "provider": self.backend.name,
+            "budget": self.budget.summary(),
+        }
         if not self.enabled:
             return summary
         try:
-            limits = self.client.limits()
+            limits = self.backend.limits()
             self.budget.refresh_limits(limits, force=True)
             summary["limits"] = limits
+            if self.backend.name != "taskcloud":
+                summary["account"] = self.backend.account()
             summary["budget"] = self.budget.summary()
-        except TaskCloudError as exc:
+        except CloudError as exc:
             summary["error"] = str(exc)
         return summary
 
@@ -193,7 +290,7 @@ class CloudService:
         return self.for_project(project_id, workspace).pause()
 
     def shutdown(self) -> None:
-        """Pause every known VM so the free-hour clock stops with the server."""
+        """Pause every known VM so the provider's billing clock stops."""
         with self._lock:
             computers = list(self._computers.values())
         for computer in computers:

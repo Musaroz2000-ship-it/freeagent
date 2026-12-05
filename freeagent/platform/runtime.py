@@ -82,9 +82,11 @@ class AgentRuntime:
         )
         names = {schema["function"]["name"] for schema in self._schemas_for(spec)}
         if any(name.startswith("cloud_") for name in names):
+            cloud = getattr(self.workspace, "cloud", None)
+            provider = getattr(getattr(getattr(cloud, "computer", None), "backend", None), "label", "cloud")
             system += (
                 "\n## Cloud computer\n"
-                "A free TaskCloud Ubuntu VM is available through the cloud_* tools. "
+                f"A free {provider} Ubuntu VM is available through the cloud_* tools. "
                 "Use cloud_sync after writing files, cloud_exec to install/run/test, and "
                 "cloud_start_server to get a public HTTPS preview URL. Call cloud_status first.\n"
             )

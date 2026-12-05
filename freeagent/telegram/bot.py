@@ -2,7 +2,7 @@
 
 The bot is a thin client: it authenticates to the Free-Ares REST API, creates
 projects and starts runs there. All planning, tools, free-model routing,
-verification and TaskCloud access stay in the existing engine.
+verification and cloud-computer access stay in the existing engine.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ HELP_TEXT = """\
 /models — бесплатные модели
 /model &lt;id|auto&gt; — выбрать модель
 /github [read|write|push] — режим GitHub
-/computer — облачный Linux (TaskCloud)
+/computer — облачный Linux (TaskCloud или E2B)
 /cloud &lt;команда&gt; — выполнить команду на облачном ПК
 /run &lt;команда&gt; — выполнить команду в локальном проекте
 /resume — продолжить последнюю задачу
@@ -666,7 +666,10 @@ class TelegramBot:
             if cloud.get("enabled"):
                 state = cloud.get("state") or "не создан"
                 budget = cloud.get("budget") or {}
-                lines.append(f"☁️ TaskCloud: {esc(state)} · осталось {esc(budget.get('remaining_hours'))} ч")
+                provider = str(cloud.get("provider") or "cloud").upper()
+                lines.append(
+                    f"☁️ {esc(provider)}: {esc(state)} · осталось {esc(budget.get('remaining_hours'))} ч"
+                )
                 for port, url in (cloud.get("previews") or {}).items():
                     lines.append(f"🌐 {esc(url)}")
         except FreeAgentAPIError:
@@ -806,13 +809,14 @@ class TelegramBot:
         if not status.get("enabled"):
             self.telegram.send_message(
                 chat_id,
-                "☁️ TaskCloud не настроен. Добавьте <code>TASKCLOUD_API_KEY</code> на сервере "
-                "(бесплатный тариф: 20 часов, Ubuntu 24.04, 4 vCPU, 8 GB RAM, 50 GB).",
+                "☁️ Облачный компьютер не настроен. Добавьте <code>TASKCLOUD_API_KEY</code> "
+                "или <code>E2B_API_KEY</code> на сервере и выберите провайдера через "
+                "<code>FREEAGENT_CLOUD_BACKEND</code>.",
             )
             return
         budget = status.get("budget") or {}
         lines = [
-            "☁️ <b>TaskCloud computer</b>",
+            f"☁️ <b>Cloud computer: {esc(str(status.get('provider') or 'cloud').upper())}</b>",
             f"Состояние: <code>{esc(status.get('state') or 'не создан')}</code>",
             f"Sandbox: <code>{esc(status.get('sandbox_id') or '—')}</code>",
             f"Размер: {esc(status.get('size'))} · каталог: <code>{esc(status.get('app_dir'))}</code>",

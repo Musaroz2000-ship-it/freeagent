@@ -116,19 +116,21 @@ allowlist the bot refuses to start: it is a personal bot, not a public one.
 
 Commands: `/start`, `/new`, `/plan`, `/status`, `/projects`, `/files`, `/models`,
 `/computer`, `/cancel`, `/help`, plus `/model`, `/resume`, `/use`, `/download`,
-`/run <cmd>` (local project shell), `/cloud <cmd>` (TaskCloud VM shell) and
+`/run <cmd>` (local project shell), `/cloud <cmd>` (cloud VM shell) and
 `/github read|write|push` (GitHub permissions).
 Plain text is a task. Documents and photos are saved into the current project;
 a caption becomes the task goal. Progress, the chosen free model, changed
-files and the TaskCloud HTTPS preview are edited into one message.
+files and the cloud HTTPS preview are edited into one message.
 
-## TaskCloud computer
+## Cloud computer (TaskCloud or E2B)
 
-Step-by-step launch (Russian): [`docs/telegram-taskcloud-setup.md`](docs/telegram-taskcloud-setup.md).
+Step-by-step launch (Russian): [`docs/telegram-taskcloud-setup.md`](docs/telegram-taskcloud-setup.md)
+for TaskCloud, and [`docs/e2b-cloud-setup.md`](docs/e2b-cloud-setup.md) for E2B.
 
-When `TASKCLOUD_API_KEY` is set, every project gets a persistent Ubuntu 24.04
-microVM (`default`: 4 vCPU, 8 GB RAM, 50 GB disk) on the free plan. The agents
-see ten extra tools:
+When a cloud key is configured, every project gets a persistent Ubuntu microVM.
+TaskCloud remains the default (`TASKCLOUD_API_KEY`, free plan: 4 vCPU, 8 GB RAM,
+50 GB). Set `FREEAGENT_CLOUD_BACKEND=e2b` (or provide only `E2B_API_KEY`) to use
+the official E2B SDK instead. The agents see the same eleven extra tools either way:
 
 | Tool | Purpose |
 |---|---|
@@ -137,7 +139,7 @@ see ten extra tools:
 | `cloud_exec` | install dependencies, run tests, start servers (root via sudo) |
 | `cloud_write_file` / `cloud_read_file` / `cloud_list_files` | remote files |
 | `cloud_start_server` | background server + public HTTPS URL |
-| `cloud_expose_port` | publish any port on `*.taskhost.cloud` |
+| `cloud_expose_port` | publish any port as a public HTTPS URL |
 | `cloud_logs` | command history / output of a background command |
 | `cloud_pause` | stop the free-hour clock (auto-pause also runs) |
 
@@ -149,15 +151,19 @@ freeagent cloud pause  -p ./projects/demo
 
 Cost and safety rules, all enforced in code:
 
-- Only the free plan is used. A `starter`/`team`/`enterprise` plan is refused
-  unless `TASKCLOUD_ALLOW_PAID=1` is set explicitly.
-- Always `size=default`, `always_on=false`, auto-pause on (`120 s` idle by
-  default), and a 7-day TTL.
-- A local, restart-safe meter counts running seconds, merges
-  `GET /limits.free_hours_remaining`, and refuses to start below a
+- TaskCloud: only the free plan is used. A `starter`/`team`/`enterprise` plan is
+  refused unless `TASKCLOUD_ALLOW_PAID=1` is set explicitly. Always
+  `size=default`, `always_on=false`, auto-pause on (`120 s` idle by default),
+  and a 7-day TTL.
+- E2B: sandbox pauses on timeout instead of being killed, the session defaults
+  to 1 hour, and a separate local meter (`E2B_FREE_HOURS=20`) refuses new
+  sandboxes when the budget is gone. No paid plan is started automatically.
+- A local, restart-safe meter counts running seconds; TaskCloud also merges
+  `GET /limits.free_hours_remaining`. Both backends refuse to start below a
   `TASKCLOUD_RESERVE_HOURS` reserve (0.25 h by default).
-- A session longer than `TASKCLOUD_MAX_SESSION_MINUTES` is stopped; the VM
-  auto-pauses when idle and wakes on the next tool call.
+- A session longer than the provider limit is stopped (`TASKCLOUD_MAX_SESSION_MINUTES`
+  for TaskCloud, `E2B_SESSION_SECONDS` for E2B); the VM auto-pauses when idle
+  and wakes on the next tool call.
 - The server pauses every known VM on shutdown.
 
 ## Free-model routing and quota
@@ -180,7 +186,7 @@ Telegram ──► Free-Ares REST API ──► multi-agent orchestrator
                                         │
                           ┌─────────────┼──────────────┐
                           ▼             ▼              ▼
-                    free models    local workspace   TaskCloud VM
+                    free models    local workspace   cloud VM
                     (OpenRouter)   (files, git)      (deps, tests, server)
                                         │              │
                                         └──► GitHub ◄──┘
@@ -189,10 +195,10 @@ Telegram ──► Free-Ares REST API ──► multi-agent orchestrator
 ```
 
 The acceptance test `tests/test_integration_telegram_flow.py` runs this whole
-path with a scripted model and a fake TaskCloud transport: a Telegram message
+path with a scripted model and a fake cloud transport: a Telegram message
 starts a run, agents write files, sync them to the VM, install dependencies,
 run tests, start a server, and the bot reports the free model and the
-`taskhost.cloud` URL.
+public preview URL.
 
 ## Commands
 
@@ -204,7 +210,7 @@ freeagent doctor              # check python, SDK, git, gh, node, providers
 freeagent scaffold <kind> <dir> [--force]
 freeagent serve [--host H] [--port P] [--data-dir DIR]   # web platform
 freeagent telegram [--api-url URL] [--allowed-ids IDS]    # Telegram bot
-freeagent cloud [status|ensure|pause] [-p DIR]            # TaskCloud computer
+freeagent cloud [status|ensure|pause] [-p DIR] [--backend auto|taskcloud|e2b]
 ```
 
 `run` flags: `-w/--workspace`, `-m/--model`, `--budget`, `--temperature`,
@@ -468,13 +474,13 @@ http://127.0.0.1:8000 and sign in as `admin`.
 | POST | `/api/projects/{id}/preview/start` \| `stop` | preview |
 | GET | `/api/models` \| `/api/models/budget` \| `/api/usage` | free catalog + budgets |
 | GET/POST | `/api/github/...` | read repo data, commit with `confirm` |
-| GET | `/api/cloud` | TaskCloud account, plan and free hours |
-| GET/POST | `/api/projects/{id}/cloud` \| `cloud/ensure` \| `cloud/exec` \| `cloud/pause` | VM status, wake, shell, sleep |
+| GET | `/api/cloud` | selected provider, account, plan and free hours |
+| GET/POST | `/api/projects/{id}/cloud` \| `cloud/ensure` \| `cloud/exec` \| `cloud/pause` | VM status, wake, shell, sleep (TaskCloud or E2B) |
 | GET/PUT | `/api/settings` | theme, model pin, GitHub mode, critic |
 
 ### Tests
 
-`python -m pytest -q` runs the whole suite (283 tests) with no network access and
+`python -m pytest -q` runs the whole suite (300 tests) with no network access and
 no API quota: model calls are scripted, everything else — orchestrator, executor,
 workspace, verification, SSE, persistence, recovery — is real.
 

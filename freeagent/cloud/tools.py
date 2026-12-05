@@ -1,4 +1,4 @@
-"""TaskCloud tools exposed to the existing FreeAgent agents.
+"""Cloud-computer tools exposed to the existing FreeAgent agents.
 
 The toolkit plugs into :class:`freeagent.mini.tools.Workspace` the same way the
 GitHub toolkit does, so the multi-agent engine, the web platform and the
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .client import TaskCloudError
+from .errors import CloudError
 from .manager import CloudComputer
 
 MAX_TOOL_OUTPUT = 12_000
@@ -61,7 +61,7 @@ class CloudTools:
                 "function": {
                     "name": "cloud_status",
                     "description": (
-                        "Show the TaskCloud Linux computer: sandbox state, free hours left, "
+                        "Show the cloud Linux computer: provider, sandbox state, free hours left, "
                         "public preview URLs. Call this before using the computer."
                     ),
                     "parameters": {"type": "object", "properties": {}},
@@ -72,7 +72,7 @@ class CloudTools:
                 "function": {
                     "name": "cloud_exec",
                     "description": (
-                        "Run a shell command on the TaskCloud Ubuntu VM (root via sudo). Use it to "
+                        "Run a shell command on the cloud Ubuntu VM (root via sudo). Use it to "
                         "install dependencies, run tests, build and start servers. Returns exit code, "
                         "stdout and stderr."
                     ),
@@ -91,7 +91,7 @@ class CloudTools:
                 "type": "function",
                 "function": {
                     "name": "cloud_write_file",
-                    "description": "Write a text file on the TaskCloud VM, inside /home/user/app by default.",
+                    "description": "Write a text file on the cloud VM, inside /home/user/app by default.",
                     "parameters": {
                         "type": "object",
                         "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -103,7 +103,7 @@ class CloudTools:
                 "type": "function",
                 "function": {
                     "name": "cloud_read_file",
-                    "description": "Read a text file from the TaskCloud VM.",
+                    "description": "Read a text file from the cloud VM.",
                     "parameters": {
                         "type": "object",
                         "properties": {"path": {"type": "string"}},
@@ -115,7 +115,7 @@ class CloudTools:
                 "type": "function",
                 "function": {
                     "name": "cloud_list_files",
-                    "description": "List files on the TaskCloud VM.",
+                    "description": "List files on the cloud VM.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -208,8 +208,8 @@ class CloudTools:
         try:
             handler = getattr(self, f"_tool_{name}")
             return handler(**arguments)
-        except TaskCloudError as exc:
-            return f"ERROR: TaskCloud: {exc}"
+        except CloudError as exc:
+            return f"ERROR: cloud: {exc}"
         except (ValueError, TypeError, OSError) as exc:
             return f"ERROR: {type(exc).__name__}: {exc}"
 

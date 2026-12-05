@@ -19,6 +19,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
+from .errors import CloudBudgetError, CloudError
+
 API_BASE = "https://api.task.cloud/v1"
 RETRY_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 MAX_RETRY_AFTER = 30.0
@@ -27,36 +29,15 @@ MAX_RETRY_AFTER = 30.0
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, Mapping[str, str], bytes]]
 
 
-class TaskCloudError(RuntimeError):
+class TaskCloudError(CloudError):
     """A failed TaskCloud call, with the provider error fields attached."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        status: int = 0,
-        code: str = "",
-        retryable: bool = False,
-        request_id: str = "",
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.retryable = retryable
-        self.request_id = request_id
-        self.details = details or {}
-
-    @property
-    def exhausted(self) -> bool:
-        return self.code in {"free_hours_exhausted", "spend_limit_reached", "payment_required"}
 
 
 class TaskCloudAuthError(TaskCloudError):
     """The API key is missing, invalid or lacks a scope."""
 
 
-class TaskCloudBudgetError(TaskCloudError):
+class TaskCloudBudgetError(CloudBudgetError, TaskCloudError):
     """A local guard refused an action that could cost money."""
 
 

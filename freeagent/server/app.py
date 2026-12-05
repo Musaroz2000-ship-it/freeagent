@@ -129,6 +129,7 @@ def create_app(
             "frontend_built": (cfg.static_dir / "index.html").is_file(),
             "active_runs": len(runs._jobs),
             "cloud_configured": bool(getattr(cloud_service, "enabled", False)),
+            "cloud_provider": getattr(cloud_service, "provider", None),
             "daily_requests": runs.quota.summary(),
         }
 

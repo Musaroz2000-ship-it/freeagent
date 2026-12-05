@@ -1,5 +1,6 @@
 # Free-Ares on Render (free plan, no credit card for the free instance type).
-# Import this repo at https://dashboard.render.com/blueprints and set the two secrets.
+# Import this repo at https://dashboard.render.com/blueprints and set the secrets
+# (API keys and admin password).
 services:
   - type: web
     name: free-ares
@@ -19,9 +20,15 @@ services:
         value: read
       - key: TASKCLOUD_API_KEY
         sync: false
+      - key: FREEAGENT_CLOUD_BACKEND
+        value: "auto"
       - key: TASKCLOUD_IDLE_SECONDS
         value: "120"
       - key: TASKCLOUD_MAX_SESSION_MINUTES
         value: "60"
+      - key: E2B_SESSION_SECONDS
+        value: "3600"
+      - key: E2B_FREE_HOURS
+        value: "20"
       - key: FREEAGENT_DAILY_REQUESTS
         value: "50"

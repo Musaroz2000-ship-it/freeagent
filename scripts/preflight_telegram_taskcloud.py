@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only preflight for the Telegram bot and the TaskCloud computer.
+"""Read-only preflight for the Telegram bot and the cloud computer.
 
 It never starts a sandbox, never sends a Telegram message and never prints a
-token. Run it after exporting the same environment the server and bot use:
+token. The selected backend is TaskCloud or E2B (FREEAGENT_CLOUD_BACKEND).
+Run it after exporting the same environment the server and bot use:
 
     set -a; . ./.env; set +a
     python scripts/preflight_telegram_taskcloud.py
@@ -58,7 +59,8 @@ def _health() -> tuple[str, str]:
         return WARN, f"server is not reachable at {base} ({exc.reason})"
     return OK, (
         f"{data.get('product')} {data.get('version')} at {base}; "
-        f"cloud_configured={data.get('cloud_configured')}"
+        f"cloud_configured={data.get('cloud_configured')}, "
+        f"cloud_provider={data.get('cloud_provider')}"
     )
 
 
@@ -115,7 +117,29 @@ def _allowlist() -> tuple[str, str]:
     return OK, f"{len([i for i in raw.replace(';', ',').split(',') if i.strip()])} allowed chat(s)"
 
 
+def _selected_backend() -> str:
+    requested = (_env("FREEAGENT_CLOUD_BACKEND") or "auto").lower()
+    if requested in {"taskcloud", "e2b"}:
+        return requested
+    if _env("TASKCLOUD_API_KEY"):
+        return "taskcloud"
+    if _env("E2B_API_KEY"):
+        return "e2b"
+    return "taskcloud"
+
+
+def _cloud_backend() -> tuple[str, str]:
+    selected = _selected_backend()
+    from freeagent.cloud.service import CloudServiceConfig
+
+    config = CloudServiceConfig.from_env()
+    state = OK if config.enabled else WARN
+    return state, f"selected={selected}, enabled={config.enabled}"
+
+
 def _taskcloud() -> tuple[str, str]:
+    if _selected_backend() != "taskcloud":
+        return WARN, "TaskCloud is not the selected backend"
     key = _env("TASKCLOUD_API_KEY")
     if not key:
         return WARN, "TASKCLOUD_API_KEY is not set; cloud tools are disabled"
@@ -132,6 +156,22 @@ def _taskcloud() -> tuple[str, str]:
     return OK, detail
 
 
+def _e2b() -> tuple[str, str]:
+    if _selected_backend() != "e2b":
+        return WARN, "E2B is not the selected backend"
+    key = _env("E2B_API_KEY")
+    if not key:
+        return FAIL, "E2B is selected but E2B_API_KEY is empty"
+    from freeagent.cloud.backends import E2BBackend
+    from freeagent.cloud.errors import CloudError
+
+    try:
+        account = E2BBackend(key).account()
+    except CloudError as exc:
+        return FAIL, str(exc)
+    return OK, str(account.get("note") or "E2B API key accepted")
+
+
 def _deps() -> tuple[str, str]:
     import fastapi
     import uvicorn
@@ -144,7 +184,7 @@ def _deps() -> tuple[str, str]:
 
 
 def main() -> int:
-    print("Free-Ares preflight: Telegram + TaskCloud (read-only, no secrets printed)\n")
+    print("Free-Ares preflight: Telegram + cloud computer (read-only, no secrets printed)\n")
     if sys.version_info < (3, 12):
         report("python", FAIL, f"{sys.version.split()[0]} (need 3.12+)")
     else:
@@ -155,7 +195,9 @@ def main() -> int:
     check("web login", _login)
     check("telegram token", _telegram)
     check("telegram allowlist", _allowlist)
+    check("cloud backend", _cloud_backend)
     check("taskcloud key", _taskcloud)
+    check("e2b key", _e2b)
 
     failed = [item for item in _results if item[1] == FAIL]
     warned = [item for item in _results if item[1] == WARN]
