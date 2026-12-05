@@ -61,5 +61,6 @@ def budget(user: dict = Depends(get_current_user), svc: Services = Depends(servi
         "today": {"requests": int(row["requests"]), "cost_usd": round(float(row["cost"]), 6)},
         "limits": limits,
         "active_runs": len(svc.runs._jobs),
+        "daily": svc.runs.quota.summary(),
         "note": "Free OpenRouter quota is enforced by the provider; runs also stop at the local budget.",
     }

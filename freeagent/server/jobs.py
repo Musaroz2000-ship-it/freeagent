@@ -22,6 +22,7 @@ from ..platform import (
     default_client_factory,
     make_llm_critic,
 )
+from ..platform.quota import DailyQuota
 from ..platform.task import RunCancelled
 from .config import ServerConfig
 from .db import Database
@@ -95,11 +96,15 @@ class RunManager:
         projects: ProjectManager,
         *,
         client_factory: Callable[[str], Any] | None = None,
+        cloud: Any = None,
+        quota: DailyQuota | None = None,
     ) -> None:
         self.db = db
         self.config = config
         self.projects = projects
         self.client_factory = client_factory
+        self.cloud = cloud
+        self.quota = quota or DailyQuota(config.data_dir / "quota.json")
         self._jobs: dict[str, RunJob] = {}
         self._global = asyncio.Semaphore(max(1, config.max_global_runs))
         self._project_sems: dict[str, asyncio.Semaphore] = {}
@@ -189,6 +194,7 @@ class RunManager:
         mode: str = "build",
         resume: bool = False,
     ) -> str:
+        self.quota.check()
         run_id = f"r-{uuid.uuid4().hex[:12]}"
         now = self.db.now()
         self.db.execute(
@@ -299,7 +305,6 @@ class RunManager:
 
     def _build_orchestrator(self, job: RunJob, emit: Callable[[dict[str, Any]], None]) -> Orchestrator:
         workspace = self.projects.workspace_dir(job.project_id)
-        project = ProjectWorkspace(workspace)
         cfg = self.config
         project_row = self.db.fetchone("SELECT config FROM projects WHERE id = ?", (job.project_id,))
         overrides: dict[str, Any] = {}
@@ -308,6 +313,22 @@ class RunManager:
                 overrides = json.loads(project_row["config"]) or {}
             except json.JSONDecodeError:
                 overrides = {}
+
+        from ..mini.github_tools import GitHubTools
+
+        try:
+            github_tools = GitHubTools.from_env(
+                workspace, mode=self.db.get_setting("github_mode", cfg.github_mode)
+            )
+        except Exception:
+            github_tools = None
+        cloud_tools = None
+        if self.cloud is not None and overrides.get("cloud", True):
+            try:
+                cloud_tools = self.cloud.tools_for(job.project_id, workspace, on_event=emit)
+            except Exception:
+                cloud_tools = None
+        project = ProjectWorkspace(workspace, github=github_tools, cloud=cloud_tools)
 
         limits = Limits(
             max_requests=int(overrides.get("max_requests", cfg.max_requests_per_run)),
@@ -336,6 +357,7 @@ class RunManager:
             recovery=RecoveryPolicy(max_attempts=int(overrides.get("max_attempts", 2))),
             on_event=emit,
             cancel_event=job.cancel_event,
+            quota=self.quota,
         )
         if self.db.get_setting("critic", False):
             orchestrator.verifier.critic = make_llm_critic(

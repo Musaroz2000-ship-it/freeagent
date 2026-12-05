@@ -91,6 +91,109 @@ freeagent scaffold automation   ./my-automation
 
 Each template is runnable and documents its free deploy path.
 
+## Telegram bot
+
+Step-by-step launch (Russian): [`docs/telegram-taskcloud-setup.md`](docs/telegram-taskcloud-setup.md).
+
+The bot is a front-end for the same engine, not a second one. It logs in to the
+Free-Ares REST API, creates projects and starts normal runs, then streams the
+run events back to the chat.
+
+```bash
+# terminal 1 — the existing web platform / API
+freeagent serve --port 8000 --data-dir ./data
+
+# terminal 2 — the bot
+export TELEGRAM_BOT_TOKEN="123456:ABC..."          # @BotFather
+export FREEAGENT_TELEGRAM_ALLOWED_IDS="123456789"  # your numeric ID, comma-separated
+export FREEAGENT_API_PASSWORD="..."                # same as FREEAGENT_ADMIN_PASSWORD
+freeagent telegram --api-url http://127.0.0.1:8000
+```
+
+If `FREEAGENT_API_PASSWORD` is empty, the bot reads the `admin:password` line
+from `$FREEAGENT_DATA_DIR/admin-password.txt` (mode 0600). With an empty
+allowlist the bot refuses to start: it is a personal bot, not a public one.
+
+Commands: `/start`, `/new`, `/plan`, `/status`, `/projects`, `/files`, `/models`,
+`/computer`, `/cancel`, `/help`, plus `/model`, `/resume`, `/use`, `/download`,
+`/run <cmd>` (local project shell), `/cloud <cmd>` (TaskCloud VM shell) and
+`/github read|write|push` (GitHub permissions).
+Plain text is a task. Documents and photos are saved into the current project;
+a caption becomes the task goal. Progress, the chosen free model, changed
+files and the TaskCloud HTTPS preview are edited into one message.
+
+## TaskCloud computer
+
+Step-by-step launch (Russian): [`docs/telegram-taskcloud-setup.md`](docs/telegram-taskcloud-setup.md).
+
+When `TASKCLOUD_API_KEY` is set, every project gets a persistent Ubuntu 24.04
+microVM (`default`: 4 vCPU, 8 GB RAM, 50 GB disk) on the free plan. The agents
+see ten extra tools:
+
+| Tool | Purpose |
+|---|---|
+| `cloud_status` | state, free hours left, preview URLs |
+| `cloud_sync` / `cloud_pull` | copy the local project to/from `/home/user/app` |
+| `cloud_exec` | install dependencies, run tests, start servers (root via sudo) |
+| `cloud_write_file` / `cloud_read_file` / `cloud_list_files` | remote files |
+| `cloud_start_server` | background server + public HTTPS URL |
+| `cloud_expose_port` | publish any port on `*.taskhost.cloud` |
+| `cloud_logs` | command history / output of a background command |
+| `cloud_pause` | stop the free-hour clock (auto-pause also runs) |
+
+```bash
+freeagent cloud status                 # account, free hours, limits
+freeagent cloud status -p ./projects/demo
+freeagent cloud pause  -p ./projects/demo
+```
+
+Cost and safety rules, all enforced in code:
+
+- Only the free plan is used. A `starter`/`team`/`enterprise` plan is refused
+  unless `TASKCLOUD_ALLOW_PAID=1` is set explicitly.
+- Always `size=default`, `always_on=false`, auto-pause on (`120 s` idle by
+  default), and a 7-day TTL.
+- A local, restart-safe meter counts running seconds, merges
+  `GET /limits.free_hours_remaining`, and refuses to start below a
+  `TASKCLOUD_RESERVE_HOURS` reserve (0.25 h by default).
+- A session longer than `TASKCLOUD_MAX_SESSION_MINUTES` is stopped; the VM
+  auto-pauses when idle and wakes on the next tool call.
+- The server pauses every known VM on shutdown.
+
+## Free-model routing and quota
+
+Every model id passes `assert_free_model`; only `*:free`, `openrouter/free`,
+the built-in free list and local `ollama/*` are accepted. The router picks a
+model per role from the live OpenRouter zero-price catalog (cached 24 h),
+prefers the role's hints, records failures, and the executor retries with a
+different free model before escalating to the Lead agent.
+
+A persisted daily counter (`FREEAGENT_DAILY_REQUESTS`, default 50) refuses new
+runs and further steps when the free tier is exhausted, so a project cannot
+burn the whole day's quota by accident. The model actually used is stored in
+the run report, shown by `/status`, and included in the Telegram final message.
+
+## End-to-end flow
+
+```
+Telegram ──► Free-Ares REST API ──► multi-agent orchestrator
+                                        │
+                          ┌─────────────┼──────────────┐
+                          ▼             ▼              ▼
+                    free models    local workspace   TaskCloud VM
+                    (OpenRouter)   (files, git)      (deps, tests, server)
+                                        │              │
+                                        └──► GitHub ◄──┘
+                                               │
+                                    public HTTPS preview
+```
+
+The acceptance test `tests/test_integration_telegram_flow.py` runs this whole
+path with a scripted model and a fake TaskCloud transport: a Telegram message
+starts a run, agents write files, sync them to the VM, install dependencies,
+run tests, start a server, and the bot reports the free model and the
+`taskhost.cloud` URL.
+
 ## Commands
 
 ```bash
@@ -100,6 +203,8 @@ freeagent models [--refresh]  # list allowed free models / live OpenRouter list
 freeagent doctor              # check python, SDK, git, gh, node, providers
 freeagent scaffold <kind> <dir> [--force]
 freeagent serve [--host H] [--port P] [--data-dir DIR]   # web platform
+freeagent telegram [--api-url URL] [--allowed-ids IDS]    # Telegram bot
+freeagent cloud [status|ensure|pause] [-p DIR]            # TaskCloud computer
 ```
 
 `run` flags: `-w/--workspace`, `-m/--model`, `--budget`, `--temperature`,
@@ -363,11 +468,13 @@ http://127.0.0.1:8000 and sign in as `admin`.
 | POST | `/api/projects/{id}/preview/start` \| `stop` | preview |
 | GET | `/api/models` \| `/api/models/budget` \| `/api/usage` | free catalog + budgets |
 | GET/POST | `/api/github/...` | read repo data, commit with `confirm` |
+| GET | `/api/cloud` | TaskCloud account, plan and free hours |
+| GET/POST | `/api/projects/{id}/cloud` \| `cloud/ensure` \| `cloud/exec` \| `cloud/pause` | VM status, wake, shell, sleep |
 | GET/PUT | `/api/settings` | theme, model pin, GitHub mode, critic |
 
 ### Tests
 
-`python -m pytest -q` runs the whole suite (243 tests) with no network access and
+`python -m pytest -q` runs the whole suite (283 tests) with no network access and
 no API quota: model calls are scripted, everything else — orchestrator, executor,
 workspace, verification, SSE, persistence, recovery — is real.
 

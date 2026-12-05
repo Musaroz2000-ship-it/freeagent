@@ -311,6 +311,87 @@ def _cmd_scaffold(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_telegram(args: argparse.Namespace) -> int:
+    from .telegram import BotConfig, FreeAgentAPI, TelegramBot, TelegramClient
+
+    config = BotConfig.from_env()
+    if args.api_url:
+        config.api_url = args.api_url
+    if args.data_dir:
+        config.data_dir = Path(args.data_dir)
+        config.state_path = config.data_dir / "telegram-state.json"
+        if not config.password:
+            from .telegram.bot import _resolve_password
+
+            config.password = _resolve_password(config.data_dir)
+    if args.allowed_ids:
+        from .telegram.bot import _parse_ids
+
+        config.allowed_ids = _parse_ids(args.allowed_ids)
+    try:
+        config.validate()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    api = FreeAgentAPI(
+        config.api_url, username=config.username, password=config.password, timeout=config.request_timeout
+    )
+    bot = TelegramBot(TelegramClient(config.token), api, config)
+    print(f"Free-Ares Telegram bot polling {config.api_url} (allowed IDs: {sorted(config.allowed_ids)})")
+    try:
+        bot.run_forever()
+    except KeyboardInterrupt:
+        return 0
+    return 0
+
+
+def _cmd_cloud(args: argparse.Namespace) -> int:
+    from .cloud import CloudService
+
+    service = CloudService(args.data_dir or os.getenv("FREEAGENT_DATA_DIR") or "data")
+    if not service.enabled:
+        print("TaskCloud is not configured: set TASKCLOUD_API_KEY (free plan, no card).", file=sys.stderr)
+        return 2
+    if args.project:
+        project_dir = Path(args.project).resolve()
+        project_id = project_dir.name
+        if args.action == "status":
+            print(json.dumps(service.status(project_id, project_dir, refresh_usage=True), indent=2, default=str))
+            return 0
+        if args.action == "pause":
+            print(json.dumps(service.pause(project_id, project_dir), indent=2, default=str))
+            return 0
+        if args.action == "ensure":
+            computer = service.for_project(project_id, project_dir)
+            sandbox = computer.ensure_running()
+            print(json.dumps({"sandbox_id": sandbox.get("id"), "state": sandbox.get("state")}, indent=2))
+            return 0
+    print(json.dumps(service.account(), indent=2, default=str))
+    return 0
+
+
+def _cmd_serve(args) -> int:
+    """Start the web platform. The admin password is never printed."""
+    import uvicorn
+
+    from .server.app import create_app
+    from .server.config import ServerConfig
+
+    config = ServerConfig.from_env(args.data_dir)
+    if args.host:
+        config.host = args.host
+    if args.port:
+        config.port = args.port
+    config.ensure_dirs()
+    app = create_app(config)
+    print(f"FreeAgent platform on http://{config.host}:{config.port}")
+    print(f"data directory: {config.data_dir}")
+    if not (config.data_dir / "freeagent.db").with_suffix(".db").exists():
+        print(f"admin credentials file (0600): {config.secrets_path}")
+    uvicorn.run(app, host=config.host, port=config.port, log_level=args.log_level)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="freeagent",
@@ -383,6 +464,19 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--live", action="store_true", help="make one real free-model request")
     doctor.set_defaults(func=_cmd_doctor)
 
+
+    telegram = sub.add_parser("telegram", help="run the Telegram bot against the Free-Ares API")
+    telegram.add_argument("--api-url", default=None, help="Free-Ares API base URL (default env FREEAGENT_API_URL)")
+    telegram.add_argument("--data-dir", default=None, help="data dir with admin-password.txt and bot state")
+    telegram.add_argument("--allowed-ids", default=None, help="comma-separated Telegram IDs allowed to use the bot")
+    telegram.set_defaults(func=_cmd_telegram)
+
+    cloud = sub.add_parser("cloud", help="inspect or pause the TaskCloud computer")
+    cloud.add_argument("action", choices=("status", "ensure", "pause"), nargs="?", default="status")
+    cloud.add_argument("-p", "--project", default=None, help="local project directory")
+    cloud.add_argument("--data-dir", default=None, help="FreeAgent data directory (budget state)")
+    cloud.set_defaults(func=_cmd_cloud)
+
     scaffold = sub.add_parser("scaffold", help="copy a starter template")
     scaffold.add_argument("kind", help="website | telegram-bot | game | mobile-app | automation")
     scaffold.add_argument("dest", help="destination directory")
@@ -400,25 +494,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-def _cmd_serve(args) -> int:
-    """Start the web platform. The admin password is never printed."""
-    import uvicorn
-
-    from .server.app import create_app
-    from .server.config import ServerConfig
-
-    config = ServerConfig.from_env(args.data_dir)
-    if args.host:
-        config.host = args.host
-    if args.port:
-        config.port = args.port
-    config.ensure_dirs()
-    app = create_app(config)
-    print(f"FreeAgent platform on http://{config.host}:{config.port}")
-    print(f"data directory: {config.data_dir}")
-    if not (config.data_dir / "freeagent.db").with_suffix(".db").exists():
-        print(f"admin credentials file (0600): {config.secrets_path}")
-    uvicorn.run(app, host=config.host, port=config.port, log_level=args.log_level)
-    return 0

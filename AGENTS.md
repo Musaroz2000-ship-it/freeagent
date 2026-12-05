@@ -15,10 +15,13 @@ models and free services.
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .            # also installs openhands-sdk / openhands-tools
-python -m pytest -q         # 237 tests, no network or API key needed
+python -m pytest -q         # 283 tests, no network or API key needed
 freeagent serve --port 8000 --data-dir ./data   # web platform (needs `cd web && npm run build` once)
 freeagent doctor            # environment + provider check
 freeagent models --refresh  # live OpenRouter free models
+freeagent telegram         # Telegram bot (needs TELEGRAM_BOT_TOKEN + allowed IDs)
+freeagent cloud status     # TaskCloud account / free hours
+freeagent cloud status -p ./projects/demo
 freeagent orchestrate "goal" -p ./demo --dry-run   # multi-agent plan only
 freeagent orchestrate "goal" -p ./demo --max-requests 12 --max-steps 3
 cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/static
@@ -58,11 +61,26 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   Invariants: every path goes through `safe_join`; the terminal never uses a
   shell; secrets never leave the server (tests assert this); runs are cancelled
   and joined on shutdown.
+- `freeagent/cloud/` — TaskCloud free-computer integration. `client.py` (stdlib
+  REST client, retries, provider error mapping), `budget.py` (persisted free-hour
+  meter, reserve, paid-plan refusal), `manager.py` (one sandbox per project,
+  auto-create/resume/pause, bootstrap, file sync, ports, logs), `tools.py`
+  (`cloud_*` tools for the agent), `service.py` (env config + per-project cache).
+  Invariants: free plan only (`TASKCLOUD_ALLOW_PAID` is the explicit override),
+  `size=default`, `always_on=false`, auto-pause on, never start below the
+  reserve, pause every VM on server shutdown, never log the API key.
+- `freeagent/telegram/` — Telegram front-end. `client.py` (Bot API over stdlib),
+  `api.py` (Free-Ares REST client with session login), `state.py` (per-chat
+  project/run), `bot.py` (commands, progress watcher, uploads, inline buttons).
+  Invariants: fail closed when `FREEAGENT_TELEGRAM_ALLOWED_IDS` is empty; the bot
+  calls the existing API instead of importing the engine; it never prints the
+  bot token or the API password; progress edits are throttled.
 - `freeagent/playbooks/` — per-domain guidance (website, mobile, telegram, game,
   code-debug, github, automation). Packaged as package data.
 - `freeagent/templates/` — runnable starter projects copied by `scaffold`.
-- `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform and
-  `test_server_*` (web platform) tests.
+- `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform,
+  `test_server_*` (web platform), `test_cloud`, `test_telegram` and
+  `test_integration_telegram_flow` (Telegram → API → engine → TaskCloud).
   `tests/conftest.py` provides `ScriptedModel`, which replaces only the OpenRouter
   HTTP call; the agent loop, tools and executor under test are real.
 
@@ -82,6 +100,15 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   limiter leaked 429s into unrelated tests.
 - `RunManager.shutdown()` cancels and joins worker threads; always close the
   `TestClient` so no thread writes to a closed SQLite handle.
+- Free OpenRouter quota is 50 requests/day per account. `DailyQuota`
+  (`platform/quota.py`, `FREEAGENT_DAILY_REQUESTS`) refuses new runs and further
+  steps at the limit; `ResourceManager` calls it on every request.
+- TaskCloud free plan: 20 one-time `default` hours. The budget meter is
+  `<data>/cloud/budget.json`; per-project sandbox state is
+  `<project>/.freeagent/cloud.json`. Cloud tests use `FakeTaskCloud` and never
+  touch the network. Do not set `TASKCLOUD_ALLOW_PAID=1` in tests or CI.
+- Telegram tests use `FakeTelegram`/`FakeAPI`; the integration test bridges
+  `FreeAgentAPI` to a real FastAPI `TestClient` and scripts only the model.
 - Free OpenRouter quota is 50 requests/day per account. A platform run spends one
   request per agent step, so `--max-requests` is the guard that saves the quota.
   Small free models often fail to emit a final message: do not lower

@@ -45,12 +45,14 @@ class Workspace:
         command_timeout: float = 60.0,
         max_output: int = MAX_OUTPUT_CHARS,
         github: Any = None,
+        cloud: Any = None,
     ):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.command_timeout = command_timeout
         self.max_output = max_output
         self.github = github
+        self.cloud = cloud
 
     def resolve(self, path: str) -> Path:
         target = (self.root / str(path)).resolve()
@@ -127,6 +129,8 @@ class Workspace:
         schemas = self._local_schemas()
         if self.github is not None:
             schemas.extend(self.github.schemas())
+        if self.cloud is not None:
+            schemas.extend(self.cloud.schemas())
         return schemas
 
     def _local_schemas(self) -> list[dict[str, Any]]:
@@ -204,9 +208,15 @@ class Workspace:
         """Execute a tool by name, converting failures into model-readable text."""
         if self.github is not None and self.github.handles(name):
             return self.github.dispatch(name, arguments)
+        if self.cloud is not None and self.cloud.handles(name):
+            return self.cloud.dispatch(name, arguments)
         allowed = {"write_file", "read_file", "edit_file", "list_files", "run_command"}
         if name not in allowed:
-            available = set(allowed) | (self.github.names() if self.github is not None else set())
+            available = (
+                set(allowed)
+                | (self.github.names() if self.github is not None else set())
+                | (self.cloud.names() if self.cloud is not None else set())
+            )
             return f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(available))}"
         try:
             return getattr(self, name)(**arguments)

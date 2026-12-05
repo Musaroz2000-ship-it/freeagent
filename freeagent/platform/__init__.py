@@ -5,6 +5,7 @@ from .memory import ProjectMemory
 from .messaging import MessageBus
 from .orchestrator import Orchestrator, default_client_factory, make_llm_critic
 from .planner import LlmPlanner, Planner, TemplatePlanner
+from .quota import DailyQuota
 from .recovery import RecoveryAction, RecoveryPolicy
 from .registry import AgentRegistry
 from .resources import Limits, ResourceManager
@@ -46,6 +47,7 @@ __all__ = [
     "Check",
     "CheckResult",
     "CommandCheck",
+    "DailyQuota",
     "ExecutionOutcome",
     "FileCountCheck",
     "FileExistsCheck",

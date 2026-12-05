@@ -2,29 +2,11 @@
 
 from __future__ import annotations
 
-from .roles import DEFAULT_TOOLS, READONLY_TOOLS, AgentSpec
+from .roles import DEFAULT_TOOLS, GITHUB_TOOLS, READONLY_TOOLS, AgentSpec
 from .task import AgentNotFound
 
 LOCAL_TOOLS = frozenset(DEFAULT_TOOLS) | frozenset(READONLY_TOOLS)
-GITHUB_TOOLS = frozenset(
-    {
-        "github_whoami",
-        "github_list_repos",
-        "github_repo_tree",
-        "github_read_file",
-        "github_list_branches",
-        "github_write_file",
-        "github_create_repo",
-        "github_create_branch",
-        "git_status",
-        "git_diff",
-        "git_commit",
-        "git_create_branch",
-        "git_push",
-        "github_save_project",
-    }
-)
-KNOWN_TOOLS = LOCAL_TOOLS | GITHUB_TOOLS
+KNOWN_TOOLS = LOCAL_TOOLS | frozenset(GITHUB_TOOLS)
 
 
 class AgentRegistry:

@@ -48,6 +48,7 @@ class Orchestrator:
         use_catalog_cache: bool = True,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         cancel_event: Any = None,
+        quota: Any = None,
     ) -> None:
         self.on_event = on_event
         self.cancel_event = cancel_event
@@ -55,7 +56,7 @@ class Orchestrator:
         self.registry = registry or builtin_registry()
         self.limits = limits or Limits()
         self.client_factory = client_factory or default_client_factory
-        self.resources = ResourceManager(self.limits)
+        self.resources = ResourceManager(self.limits, quota=quota)
         self.memory = memory or ProjectMemory(project.memory_path)
         self.state = state or StateStore(project.state_path)
         self.bus = MessageBus(self.memory)

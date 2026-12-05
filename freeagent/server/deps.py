@@ -52,6 +52,7 @@ class Services:
     terminal: TerminalSandbox
     preview: PreviewManager
     github: Any = None
+    cloud: Any = None
     limiter: LoginLimiter = field(default_factory=LoginLimiter)
 
     def project_for(self, project_id: str, user: dict[str, Any]) -> Project:

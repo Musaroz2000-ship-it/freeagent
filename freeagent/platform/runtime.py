@@ -60,7 +60,17 @@ class AgentRuntime:
     def _schemas_for(self, spec: AgentSpec) -> list[dict[str, Any]]:
         allowed = set(spec.tools)
         if not spec.can_write:
-            allowed -= {"write_file", "edit_file", "github_write_file", "git_commit", "git_push", "github_save_project"}
+            allowed -= {
+                "write_file",
+                "edit_file",
+                "github_write_file",
+                "git_commit",
+                "git_push",
+                "github_save_project",
+                "cloud_write_file",
+                "cloud_sync",
+                "cloud_pull",
+            }
         return [s for s in self._schemas if s["function"]["name"] in allowed]
 
     def _build_messages(self, spec: AgentSpec, task: Task, context: str, feedback: str) -> list[dict[str, Any]]:
@@ -70,6 +80,22 @@ class AgentRuntime:
             context=context.strip() or "(no prior work yet)",
             max_steps=spec.max_steps,
         )
+        names = {schema["function"]["name"] for schema in self._schemas_for(spec)}
+        if any(name.startswith("cloud_") for name in names):
+            system += (
+                "\n## Cloud computer\n"
+                "A free TaskCloud Ubuntu VM is available through the cloud_* tools. "
+                "Use cloud_sync after writing files, cloud_exec to install/run/test, and "
+                "cloud_start_server to get a public HTTPS preview URL. Call cloud_status first.\n"
+            )
+        if any(name.startswith(("github_", "git_")) for name in names):
+            system += (
+                "\n## GitHub\n"
+                "Read a repository before editing it (github_repo_tree, github_read_file). "
+                "Only create a repository when the task asks for it, and pass confirm=true. "
+                "Commit with git_commit and push with git_push; never force-push or rewrite "
+                "history. Report the repository URL and commit SHA in your final answer.\n"
+            )
         user = f"## Task: {task.title}\n\n{task.description}"
         if task.acceptance:
             user += "\n\nAcceptance criteria:\n" + "\n".join(f"- {item}" for item in task.acceptance)

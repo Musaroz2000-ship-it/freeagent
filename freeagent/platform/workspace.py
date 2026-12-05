@@ -16,10 +16,13 @@ INTERNAL_DIR = ".freeagent"
 
 
 class ProjectWorkspace:
-    def __init__(self, root: str | Path, *, name: str | None = None, github: Any = None) -> None:
+    def __init__(
+        self, root: str | Path, *, name: str | None = None, github: Any = None, cloud: Any = None
+    ) -> None:
         self.root = Path(root).resolve()
         self.name = name or self.root.name
         self.github = github
+        self.cloud = cloud
         self.root.mkdir(parents=True, exist_ok=True)
         self.internal_dir.mkdir(parents=True, exist_ok=True)
 
@@ -57,7 +60,7 @@ class ProjectWorkspace:
 
     def tool_workspace(self) -> Workspace:
         """The mini ``Workspace`` every agent uses to read/write/run."""
-        return Workspace(self.root, github=self.github)
+        return Workspace(self.root, github=self.github, cloud=self.cloud)
 
     def write(self, relative: str, content: str) -> Path:
         target = self.resolve(relative)

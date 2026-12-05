@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..platform.task import ResourceExhausted
 from .deps import Services, get_current_user, services
 from .jobs import STATUS_DONE, STATUS_FAILED, STATUS_INTERRUPTED, STATUS_STOPPED
 
@@ -25,6 +26,13 @@ class RunStart(BaseModel):
 
 class RunRetry(BaseModel):
     goal: str | None = Field(default=None, max_length=8000)
+
+
+async def _start(svc: Services, project_id: str, goal: str, *, mode: str = "build", resume: bool = False) -> str:
+    try:
+        return await svc.runs.start(project_id, goal, mode=mode, resume=resume)
+    except ResourceExhausted as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
 
 
 def _run_for(run_id: str, user: dict, svc: Services) -> dict[str, Any]:
@@ -67,7 +75,7 @@ async def start_run(
         raise HTTPException(status_code=400, detail="a goal is required to start a run")
     if svc.runs.is_running(project.id):
         raise HTTPException(status_code=409, detail="a run is already active for this project")
-    run_id = await svc.runs.start(project.id, goal, resume=body.resume)
+    run_id = await _start(svc, project.id, goal, resume=body.resume)
     return {"run_id": run_id, "status": "queued"}
 
 
@@ -84,7 +92,7 @@ async def resume_run(
         raise HTTPException(status_code=400, detail="no goal to resume")
     if svc.runs.is_running(project.id):
         raise HTTPException(status_code=409, detail="a run is already active for this project")
-    run_id = await svc.runs.start(project.id, goal, mode="resume", resume=True)
+    run_id = await _start(svc, project.id, goal, mode="resume", resume=True)
     return {"run_id": run_id, "status": "queued", "resume": True}
 
 
@@ -101,7 +109,7 @@ async def retry_run(
         raise HTTPException(status_code=400, detail="no goal to retry")
     if svc.runs.is_running(project.id):
         raise HTTPException(status_code=409, detail="a run is already active for this project")
-    run_id = await svc.runs.start(project.id, goal, mode="retry", resume=True)
+    run_id = await _start(svc, project.id, goal, mode="retry", resume=True)
     return {"run_id": run_id, "status": "queued", "retry": True}
 
 

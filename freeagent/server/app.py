@@ -11,7 +11,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..cloud import CloudService
 from .api_auth import router as auth_router
+from .api_cloud import router as cloud_router
 from .api_files import router as files_router
 from .api_github import GitHubService, router as github_router
 from .api_models import router as models_router
@@ -47,13 +49,15 @@ def create_app(
     *,
     client_factory: Callable[[str], Any] | None = None,
     start_runner: bool = True,
+    cloud: CloudService | None = None,
 ) -> FastAPI:
     cfg = config or ServerConfig.from_env()
     cfg.ensure_dirs()
 
     db = Database(cfg.db_path)
     projects = ProjectManager(db, cfg)
-    runs = RunManager(db, cfg, projects, client_factory=client_factory)
+    cloud_service = cloud if cloud is not None else CloudService(cfg.data_dir)
+    runs = RunManager(db, cfg, projects, client_factory=client_factory, cloud=cloud_service)
     terminal = TerminalSandbox(cfg)
     preview = PreviewManager(cfg, terminal)
     github = GitHubService(
@@ -68,6 +72,7 @@ def create_app(
         terminal=terminal,
         preview=preview,
         github=github,
+        cloud=cloud_service,
     )
 
     @asynccontextmanager
@@ -79,6 +84,7 @@ def create_app(
             await asyncio.to_thread(runs.shutdown)
             for project_id in list(preview._servers):
                 preview.stop(project_id)
+            await asyncio.to_thread(cloud_service.shutdown)
             db.close()
 
     app = FastAPI(title="Free-Ares", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -94,6 +100,7 @@ def create_app(
         models_router,
         github_router,
         settings_router,
+        cloud_router,
     ):
         app.include_router(router)
 
@@ -121,6 +128,8 @@ def create_app(
             "github_configured": bool(github.token),
             "frontend_built": (cfg.static_dir / "index.html").is_file(),
             "active_runs": len(runs._jobs),
+            "cloud_configured": bool(getattr(cloud_service, "enabled", False)),
+            "daily_requests": runs.quota.summary(),
         }
 
     if (cfg.static_dir / "assets").is_dir():

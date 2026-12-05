@@ -32,8 +32,15 @@ class Limits:
 class ResourceManager:
     """Counts every model request and stops a run before it overspends."""
 
-    def __init__(self, limits: Limits | None = None, *, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        limits: Limits | None = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        quota: Any = None,
+    ) -> None:
         self.limits = limits or Limits()
+        self.quota = quota
         self._clock = clock
         self._started = self._clock()
         self._requests = 0
@@ -52,6 +59,8 @@ class ResourceManager:
         return self._clock() - self._started
 
     def check(self) -> None:
+        if self.quota is not None:
+            self.quota.check()
         if self._requests >= self.limits.max_requests:
             raise ResourceExhausted(
                 f"request limit reached ({self._requests}/{self.limits.max_requests})"
@@ -74,6 +83,8 @@ class ResourceManager:
     def record_request(self, *, cost_usd: float = 0.0) -> None:
         self._requests += 1
         self._cost += max(0.0, float(cost_usd or 0.0))
+        if self.quota is not None:
+            self.quota.consume()
 
     def snapshot(self) -> dict[str, Any]:
         return {

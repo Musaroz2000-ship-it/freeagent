@@ -17,3 +17,11 @@ services:
         value: "20"
       - key: FREEAGENT_GITHUB_MODE
         value: read
+      - key: TASKCLOUD_API_KEY
+        sync: false
+      - key: TASKCLOUD_IDLE_SECONDS
+        value: "120"
+      - key: TASKCLOUD_MAX_SESSION_MINUTES
+        value: "60"
+      - key: FREEAGENT_DAILY_REQUESTS
+        value: "50"

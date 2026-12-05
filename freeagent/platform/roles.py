@@ -8,8 +8,47 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-DEFAULT_TOOLS = ("write_file", "read_file", "edit_file", "list_files", "run_command")
-READONLY_TOOLS = ("read_file", "list_files", "run_command")
+CLOUD_TOOLS = (
+    "cloud_status",
+    "cloud_exec",
+    "cloud_write_file",
+    "cloud_read_file",
+    "cloud_list_files",
+    "cloud_expose_port",
+    "cloud_start_server",
+    "cloud_sync",
+    "cloud_pull",
+    "cloud_logs",
+    "cloud_pause",
+)
+GITHUB_READ_TOOLS = (
+    "github_whoami",
+    "github_list_repos",
+    "github_repo_tree",
+    "github_read_file",
+    "github_list_branches",
+    "git_status",
+    "git_diff",
+)
+GITHUB_WRITE_TOOLS = (
+    "github_write_file",
+    "github_create_repo",
+    "github_create_branch",
+    "git_commit",
+    "git_create_branch",
+    "git_push",
+    "github_save_project",
+)
+GITHUB_TOOLS = GITHUB_READ_TOOLS + GITHUB_WRITE_TOOLS
+DEFAULT_TOOLS = (
+    "write_file", "read_file", "edit_file", "list_files", "run_command"
+) + CLOUD_TOOLS + GITHUB_READ_TOOLS
+FULL_TOOLS = DEFAULT_TOOLS + GITHUB_WRITE_TOOLS
+READONLY_TOOLS = (
+    "read_file", "list_files", "run_command", "cloud_status", "cloud_exec",
+    "cloud_read_file", "cloud_list_files", "github_whoami", "github_list_repos",
+    "github_repo_tree", "github_read_file", "github_list_branches", "git_status", "git_diff",
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +95,7 @@ You break the goal into concrete work, keep interfaces consistent between
 modules, and fix cross-cutting problems. When other agents report failures,
 you diagnose the root cause and produce the smallest correct fix.
 """,
+        tools=FULL_TOOLS,
         max_steps=10,
         model_hints=("nemotron-3-ultra", "nemotron", "ernie"),
         outputs="plan, integration fixes, final wiring",
@@ -69,6 +109,7 @@ You are the Backend Developer. You implement server-side logic, data models,
 APIs and persistence. Prefer the Python standard library unless the task
 explicitly needs a framework. Write small pure functions and testable modules.
 """,
+        tools=FULL_TOOLS,
         model_hints=("nemotron-3-ultra", "qwen", "nemotron", "flint"),
         outputs="modules, APIs, data handling",
         tags=("code", "backend"),
@@ -168,6 +209,7 @@ You are the DevOps Engineer. You add runnable scripts, CI config and
 deployment notes that work on free tiers only. Prefer GitHub Actions, Docker
 files that build locally, and documented environment variables.
 """,
+        tools=FULL_TOOLS,
         model_hints=("nemotron-3-ultra", "nemotron", "ernie"),
         outputs="scripts, CI config, deployment notes",
         tags=("ops",),
