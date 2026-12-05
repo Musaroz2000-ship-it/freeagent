@@ -169,6 +169,15 @@ class E2BBackend:
         }
 
     def _find_info(self, sandbox_id: str) -> Any:
+        # A direct lookup is consistent right after create(); the list endpoint
+        # can lag by a few seconds, which used to look like a missing sandbox
+        # and made every follow-up operation create another one.
+        try:
+            return self.sandbox_cls.get_info(str(sandbox_id), **self._opts())
+        except (TypeError, AttributeError):
+            pass
+        except Exception as exc:
+            raise self._translate(exc) from None
         try:
             paginator = self.sandbox_cls.list(limit=100, **self._opts())
             for _ in range(20):
