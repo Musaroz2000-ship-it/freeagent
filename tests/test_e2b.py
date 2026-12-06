@@ -33,6 +33,10 @@ class CommandExitException(Exception):
         self.stderr = stderr
 
 
+class FakeNotFound(Exception):
+    """Stands in for the SDK's ``SandboxNotFoundException`` (name is matched)."""
+
+
 @dataclass
 class FakeInfo:
     sandbox_id: str
@@ -153,8 +157,14 @@ class FakeSandbox:
     def list(cls, limit: int | None = None, **kwargs: object) -> FakePaginator:
         return FakePaginator([FakeInfo(sid, state=s.state, metadata=s.metadata) for sid, s in cls.registry.items()])
 
-    def get_info(self) -> FakeInfo:
-        return FakeInfo(self.sandbox_id, state=self.state, metadata=self.metadata)
+    def get_info(self, sandbox_id: str | None = None, **kwargs: object) -> FakeInfo:
+        # The SDK exposes get_info both on an instance and on the class with an
+        # id (class_method_variant); mirror both so the direct lookup is tested.
+        sid = self if isinstance(self, str) else self.sandbox_id
+        target = FakeSandbox.registry.get(sid)
+        if target is None:
+            raise FakeNotFound(f"sandbox {sid} not found")
+        return FakeInfo(target.sandbox_id, state=target.state, metadata=target.metadata)
 
     def set_timeout(self, timeout: int) -> None:
         self.timeouts.append(int(timeout))
@@ -249,6 +259,55 @@ def test_status_does_not_wake_a_paused_sandbox() -> None:
 
     assert status["state"] == "paused"
     assert len(FakeSandbox.connects) == connects
+
+
+def test_get_sandbox_uses_direct_info_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    backend = make_backend()
+    backend.create_sandbox()
+
+    def fail_list(*args: object, **kwargs: object) -> None:
+        raise AssertionError("get_sandbox must not scan the list endpoint")
+
+    monkeypatch.setattr(FakeSandbox, "list", classmethod(fail_list))
+
+    assert backend.get_sandbox("sbx-e2b")["state"] == "running"
+
+
+def test_get_sandbox_falls_back_to_list_when_direct_lookup_is_unavailable() -> None:
+    class InstanceOnlySandbox(FakeSandbox):
+        def get_info(self, *args: object, **kwargs: object) -> FakeInfo:
+            raise AttributeError("instance-only fake")
+
+    FakeSandbox.reset()
+    backend = E2BBackend("e2b_test_key", sandbox_cls=InstanceOnlySandbox)
+    backend.create_sandbox()
+
+    assert backend.get_sandbox("sbx-e2b")["state"] == "running"
+
+
+def test_follow_up_does_not_create_a_second_sandbox_when_list_lags(tmp_path: Path) -> None:
+    class LaggingListSandbox(FakeSandbox):
+        @classmethod
+        def list(cls, limit: int | None = None, **kwargs: object) -> FakePaginator:
+            return FakePaginator([])
+
+    FakeSandbox.reset()
+    backend = E2BBackend("e2b_test_key", sandbox_cls=LaggingListSandbox)
+    computer = make_computer(tmp_path, backend)
+
+    first = computer.ensure_running()
+    second = computer.ensure_running()
+
+    assert second["id"] == first["id"]
+    assert len(LaggingListSandbox.created) == 1
+
+
+def test_delete_is_idempotent_when_sandbox_is_already_gone() -> None:
+    backend = make_backend()
+    backend.create_sandbox()
+    FakeSandbox.registry.clear()
+
+    assert backend.delete_sandbox("sbx-e2b") == {"id": "sbx-e2b", "state": "deleted"}
 
 
 def test_start_server_exposes_https_and_logs(tmp_path: Path) -> None:
