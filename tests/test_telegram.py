@@ -329,6 +329,11 @@ class FakeAPITransport:
         if path.endswith("/api/projects"):
             assert headers.get("Authorization") == "Bearer tok123"
             return 200, {"Content-Type": "application/json"}, json.dumps({"projects": [{"id": "p1"}]}).encode()
+        if path.endswith("/api/plan"):
+            assert headers.get("Authorization") == "Bearer tok123"
+            return 200, {"Content-Type": "application/json"}, json.dumps(
+                {"plan": [{"title": "Implement", "role": "backend", "acceptance": ["min-files:1"]}]}
+            ).encode()
         if path.endswith("/api/health"):
             return 200, {"Content-Type": "application/json"}, json.dumps({"status": "ok"}).encode()
         return 404, {"Content-Type": "application/json"}, json.dumps({"detail": "no"}).encode()
@@ -341,6 +346,18 @@ def test_api_client_logs_in_and_sends_bearer():
     assert transport.login_count == 1
     assert transport.calls[-1][2]["Authorization"] == "Bearer tok123"
     assert api.health() == {"status": "ok"}
+
+
+def test_api_client_plan_posts_goal_and_returns_list():
+    transport = FakeAPITransport()
+    api = FreeAgentAPI("http://server.test", username="admin", password="pw", transport=transport)
+    plan = api.plan("build a store", research=False, security=True)
+    assert plan == [{"title": "Implement", "role": "backend", "acceptance": ["min-files:1"]}]
+    method, url, headers, body = transport.calls[-1]
+    assert method == "POST"
+    assert url.endswith("/api/plan")
+    assert headers["Authorization"] == "Bearer tok123"
+    assert json.loads(body) == {"goal": "build a store", "research": False, "security": True}
 
 
 def test_api_client_reports_error_detail():
@@ -456,6 +473,25 @@ def test_bot_plan_preview(tmp_path):
     assert "Research" in text
     assert "min-files:1" in text
     assert not api.started
+
+
+def test_bot_plan_uses_real_api_client(tmp_path):
+    config = BotConfig(
+        token="123:test",
+        allowed_ids=frozenset({ALLOWED}),
+        password="test-password",
+        data_dir=tmp_path,
+        state_path=tmp_path / "state.json",
+    )
+    telegram = FakeTelegram()
+    api = FreeAgentAPI(
+        "http://server.test", username="admin", password="test-password", transport=FakeAPITransport()
+    )
+    bot = TelegramBot(telegram, api, config, state=ChatState(config.state_path))
+    bot.handle_message(message("/plan build a store"))
+    text = telegram.sent[-1]["text"]
+    assert "Implement" in text
+    assert "min-files:1" in text
 
 
 def test_bot_runs_local_and_cloud_commands(tmp_path):

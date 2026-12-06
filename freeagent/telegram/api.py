@@ -147,6 +147,14 @@ class FreeAgentAPI:
         )
         return (data or {}).get("project", {}) if isinstance(data, dict) else {}
 
+    def plan(self, goal: str, *, research: bool = True, security: bool = True) -> list[dict[str, Any]]:
+        data, _ = self.request(
+            "POST",
+            "/api/plan",
+            json_body={"goal": goal[:8000], "research": research, "security": security},
+        )
+        return (data or {}).get("plan", []) if isinstance(data, dict) else []
+
     def get_project(self, project_id: str) -> dict[str, Any]:
         data, _ = self.request("GET", f"/api/projects/{project_id}")
         return (data or {}).get("project", {}) if isinstance(data, dict) else {}
