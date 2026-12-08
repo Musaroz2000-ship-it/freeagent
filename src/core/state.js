@@ -35,6 +35,8 @@ export function freshState() {
     property: false,
     missionStage: 0,
     missionsDone: [],
+    courierJob: null,
+    courierRuns: 0,
     xp: 0,
     level: 1,
     reputation: 0,
