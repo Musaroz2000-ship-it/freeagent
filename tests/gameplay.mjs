@@ -202,15 +202,106 @@ const taxi = await page.evaluate(async () => {
 });
 check('taxi job start/pickup/finish', taxi.started && taxi.phase === 'drive' && taxi.earned > 0, `+$${taxi.earned}`);
 
+// --- chapter two: stadium protection, docks theft, final chase ---
+const chapter2 = await page.evaluate(() => {
+  const g = window.__game;
+  const out = {};
+  // Rex's chapter-one dialogue starts chapter two when it is dismissed.
+  while (g.dialogOpen) g.advanceDialog();
+  while (g.dialogOpen) g.advanceDialog();
+  out.started = g.missions.stage;
+  g.player.inVehicle = null;
+  g.player.group.visible = true;
+  g.player.teleport(-650, -500, 0);
+  step(10);
+  out.protect = !!g.missions.protect;
+  out.wanted = g.state.wanted;
+  out.objective = document.getElementById('objective-text').textContent;
+  g.missions.protect.timer = 0.05;
+  step(10);
+  out.afterProtect = g.missions.stage;
+  out.van = !!g.missions.chapterCar;
+  // steal the armored van
+  g.player.inVehicle = g.missions.chapterCar;
+  g.missions.chapterCar.driver = g.player;
+  step(5);
+  out.stolen = g.missions.chapterCarStolen;
+  // deliver it to the garage
+  g.missions.chapterCar.pos.set(-225, 0, -225);
+  g.player.pos.set(-225, 0, -225);
+  const money0 = g.state.money;
+  step(5);
+  out.afterDeliver = g.missions.stage;
+  out.deliverPay = g.state.money - money0;
+  out.chaseWanted = g.state.wanted;
+  // shake the final pursuit
+  g.setWanted(0);
+  g.npcs.clearWanted();
+  step(10);
+  out.afterChase = g.missions.stage;
+  out.completed = g.missions.completed;
+  out.done = (g.state.missionsDone || []).includes('chapter_two');
+  while (g.dialogOpen) g.advanceDialog();
+  return out;
+});
+console.log('chapter two trace:', JSON.stringify(chapter2));
+check('chapter two starts after chapter one', chapter2.started === 7);
+check('stadium protection job starts', chapter2.protect && chapter2.wanted >= 2, `wanted=${chapter2.wanted}`);
+check('protection objective in HUD', /Protect the client/i.test(chapter2.objective), chapter2.objective);
+check('protection completes into docks theft', chapter2.afterProtect === 8 && chapter2.van);
+check('docks van theft and delivery', chapter2.stolen === true && chapter2.afterDeliver === 9 && chapter2.deliverPay >= 1500, `+$${chapter2.deliverPay}`);
+check('final chase starts with heat', chapter2.chaseWanted >= 3, `wanted=${chapter2.chaseWanted}`);
+check('chapter two completes', chapter2.afterChase === 10 && chapter2.completed === true && chapter2.done === true);
+
+// --- courier side job ---
+const courier = await page.evaluate(async () => {
+  const g = window.__game;
+  const { spawnVehicle } = await import('/src/entities/vehicle.js');
+  while (g.dialogOpen) g.advanceDialog();
+  g.player.inVehicle = null;
+  g.player.group.visible = true;
+  g.player.teleport(0, 60, 0);
+  const van = spawnVehicle(g.scene, g.city, 'van', g.player.pos.x + 2, g.player.pos.z, 0);
+  g.npcs.traffic.push(van);
+  g.input.pressedKeys.clear();
+  g._interactions();
+  const prompt = document.getElementById('prompt').textContent;
+  g.missions.startCourier(van);
+  const started = !!g.missions.courier;
+  const startObjective = document.getElementById('objective-text').textContent;
+  g.player.teleport(g.missions.courier.pickup.x, g.missions.courier.pickup.z, 0);
+  step(5);
+  const phase = g.missions.courier?.phase;
+  const deliverObjective = document.getElementById('objective-text').textContent;
+  const dest = g.missions.courier.destination;
+  const money0 = g.state.money;
+  g.player.teleport(dest.x, dest.z, 0);
+  step(5);
+  return {
+    prompt, started, phase, startObjective, deliverObjective,
+    earned: g.state.money - money0,
+    finished: !g.missions.courier,
+    runs: g.state.courierRuns,
+  };
+});
+console.log('courier trace:', JSON.stringify(courier));
+check('courier prompt appears near a van', /Courier job/i.test(courier.prompt), courier.prompt);
+check('courier job starts with pickup timer', courier.started && /collect the package/i.test(courier.startObjective), courier.startObjective);
+check('courier pickup switches to drop-off', courier.phase === 'deliver' && /deliver the package/i.test(courier.deliverObjective), courier.deliverObjective);
+check('courier drop-off pays cash', courier.earned > 0 && courier.finished && courier.runs >= 1, `+$${courier.earned}`);
+
 // --- save & reload ---
 const saved = await page.evaluate(() => {
   const g = window.__game;
+  while (g.dialogOpen) g.advanceDialog();
+  g.missions.startCourier(null);
   g.state.money = 7777;
   g.player.teleport(123, 45, 0);
   g.saveGame(true);
   return JSON.parse(localStorage.getItem('neoncity_save_v1'));
 });
 check('save stores progress', saved.money === 7777 && Math.round(saved.position.x) === 123);
+check('save stores chapter two and courier job', saved.missionStage === 10 && !!saved.courierJob, `stage=${saved.missionStage}`);
 await page.reload({ waitUntil: 'networkidle2' });
 await page.waitForFunction(() => window.__game && window.__game.city, { timeout: 60000 });
 await page.evaluate(() => document.getElementById('btn-continue').click());
@@ -219,8 +310,12 @@ const loaded = await page.evaluate(() => ({
   money: window.__game.state.money,
   x: window.__game.player.pos.x,
   stage: window.__game.missions.stage,
+  completed: window.__game.missions.completed,
+  courier: !!window.__game.missions.courier,
+  objective: document.getElementById('objective-text').textContent,
 }));
 check('continue restores save', loaded.money === 7777 && Math.round(loaded.x) === 123, JSON.stringify(loaded));
+check('continue restores chapter two and courier job', loaded.stage === 10 && loaded.completed === true && loaded.courier === true && /courier/i.test(loaded.objective), JSON.stringify(loaded));
 
 // --- mobile layout ---
 const mobile = await page.evaluate(() => {
