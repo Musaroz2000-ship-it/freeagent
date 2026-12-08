@@ -5,6 +5,7 @@ import type {
   AiWeights,
   ModelInfo,
   ModelStats,
+  PrimaryStatus,
   Project,
   ProviderHealthState,
   ProvidersResponse,
@@ -89,6 +90,7 @@ export default function Models() {
   const [tab, setTab] = useState<Tab>('providers')
   const [data, setData] = useState<ModelsResponse | null>(null)
   const [providers, setProviders] = useState<ProvidersResponse | null>(null)
+  const [primary, setPrimary] = useState<PrimaryStatus | null>(null)
   const [stats, setStats] = useState<ModelStats | null>(null)
   const [history, setHistory] = useState<SelectionHistoryItem[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -111,6 +113,7 @@ export default function Models() {
       })
       .catch(() => undefined)
     api.get<ProvidersResponse>('/api/models/providers').then(setProviders).catch(() => undefined)
+    api.get<PrimaryStatus>('/api/models/primary').then(setPrimary).catch(() => undefined)
     api
       .get<{ settings: Settings }>('/api/settings')
       .then(({ settings: next }) => {
@@ -273,6 +276,35 @@ export default function Models() {
 
       {tab === 'providers' && (
         <div className="stack">
+          <div className="card">
+            <div className="row wrap">
+              <div>
+                <h2 className="h2">Primary model (ChatGPT)</h2>
+                <div className="muted small">
+                  Official OpenAI API only. A ChatGPT subscription does not include API access.
+                </div>
+              </div>
+              <span className="grow" />
+              {primary?.enabled ? <Badge tone="ok">enabled</Badge> : <Badge tone="warn">off</Badge>}
+            </div>
+            <div className="muted small" style={{ marginTop: 8 }}>
+              {primary?.enabled
+                ? `Model: ${primary.model ?? '-'} · billed per token by OpenAI · free models remain the fallback.`
+                : primary?.note}
+            </div>
+            {!primary?.enabled && (
+              <div className="mono tiny" style={{ marginTop: 8 }}>
+                export {primary?.key_env ?? 'OPENAI_API_KEY'}=sk-... · export {primary?.opt_in_env ?? 'FREEAGENT_ALLOW_PAID_PRIMARY'}=1
+              </div>
+            )}
+            <div className="row wrap" style={{ marginTop: 8, gap: 8 }}>
+              {(primary?.options ?? []).map((option) => (
+                <span key={option.id} className="tiny muted" title={option.note}>
+                  {option.id}
+                </span>
+              ))}
+            </div>
+          </div>
           <div className="card scroll-x">
             <table className="table panel-table">
               <thead>
@@ -290,7 +322,9 @@ export default function Models() {
               <tbody>
                 {providerRows.map((row: ProviderHealthState) => (
                   <tr key={row.provider}>
-                    <td className="mono tiny">{row.provider}</td>
+                    <td className="mono tiny">
+                      {row.provider} {row.paid ? <Badge tone="warn">paid</Badge> : null}
+                    </td>
                     <td>{row.ready ? <Badge tone="ok">ready</Badge> : <Badge tone="warn">no key</Badge>}</td>
                     <td>
                       {row.circuit_open ? (

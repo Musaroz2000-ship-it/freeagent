@@ -386,6 +386,8 @@ class RunManager:
         registry = builtin_registry()
         catalog = ModelCatalog.load_platform(project.cache_dir)
         pin = self._project_pin(job.project_id) or self.db.get_setting("model_pin") or None
+        from ..models import primary_model
+
         router = ModelRouter(
             catalog,
             pin=pin,
@@ -393,6 +395,7 @@ class RunManager:
             availability=available_providers,
             health=self.health,
             weights=self.db.get_setting("ai_weights") or None,
+            primary=primary_model(),
         )
         factory = self.client_factory or default_client_factory
         planner = TemplatePlanner(

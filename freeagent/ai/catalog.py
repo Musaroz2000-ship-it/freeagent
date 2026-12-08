@@ -23,7 +23,8 @@ from ..models import FREE_MODELS, is_free_model, refresh_openrouter_free
 from .providers import PROVIDERS, provider_id_for
 
 CACHE_TTL = 24 * 3600
-PROVIDER_ORDER: tuple[str, ...] = tuple(spec.id for spec in PROVIDERS)
+# Paid providers (the opt-in primary) are never part of the free catalog.
+PROVIDER_ORDER: tuple[str, ...] = tuple(spec.id for spec in PROVIDERS if not spec.paid)
 
 SOURCE_LIVE = "live"
 SOURCE_CACHE = "cache"

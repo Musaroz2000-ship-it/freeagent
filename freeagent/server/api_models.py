@@ -9,8 +9,15 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..ai.catalog import UnifiedCatalog
-from ..ai.providers import available_providers
+from ..ai.providers import PROVIDERS, available_providers, provider_is_paid, provider_ready
 from ..ai.selection import TASK_KINDS, effective_weights
+from ..models import (
+    PRIMARY_MODEL_ENV,
+    PRIMARY_MODELS,
+    PRIMARY_OPT_IN_ENV,
+    primary_enabled,
+    primary_model,
+)
 from ..platform.router import DEFAULT_MODEL, ROUTABLE_PROVIDERS, ModelCatalog, ModelRouter
 from .deps import Services, get_current_user, services
 
@@ -115,6 +122,8 @@ def select_model(
         raise HTTPException(status_code=400, detail=f"kind must be one of {list(TASK_KINDS)}")
     catalog = ModelCatalog.load_platform(svc.config.data_dir / "cache")
     pin = svc.db.get_setting("model_pin") or None
+    from ..models import primary_model
+
     router = ModelRouter(
         catalog,
         pin=pin,
@@ -122,6 +131,7 @@ def select_model(
         availability=available_providers,
         health=getattr(svc.runs, "health", None),
         weights=svc.db.get_setting("ai_weights") or None,
+        primary=primary_model(),
     )
     return router.explain(
         role,
@@ -137,14 +147,54 @@ def provider_health(user: dict = Depends(get_current_user), svc: Services = Depe
     ready = available_providers()
     health = getattr(svc.runs, "health", None)
     snapshot = health.snapshot() if health is not None else {}
+    for spec in PROVIDERS:
+        snapshot.setdefault(spec.id, {"provider": spec.id, "label": spec.label, "seen": False})
     for provider, state in snapshot.items():
         state["ready"] = provider in ready
         state["routable"] = provider in ROUTABLE_PROVIDERS
+        state["paid"] = provider_is_paid(provider)
     return {
         "providers": snapshot,
         "ready_providers": sorted(ready),
         "routable_providers": list(ROUTABLE_PROVIDERS),
-        "policy": "free-only",
+        "policy": "free-only" if not primary_enabled() else "primary-then-free",
+        "primary": primary_model(),
+    }
+
+
+@router.get("/primary")
+def primary_status(user: dict = Depends(get_current_user), svc: Services = Depends(services)):
+    """The user's own ChatGPT model: official API only, opt-in, never automatic.
+
+    There is no official free API for a ChatGPT subscription, so this endpoint
+    reports exactly what is missing instead of pretending a plan exists.
+    """
+    import os
+
+    enabled = primary_enabled()
+    chosen = primary_model()
+    return {
+        "official": True,
+        "enabled": enabled,
+        "ready": provider_ready("openai"),
+        "model": chosen,
+        "options": [
+            {"id": model.id, "label": model.label, "note": model.note}
+            for model in PRIMARY_MODELS
+        ],
+        "opt_in_env": PRIMARY_OPT_IN_ENV,
+        "model_env": PRIMARY_MODEL_ENV,
+        "key_env": "OPENAI_API_KEY",
+        "key_present": bool(os.getenv("OPENAI_API_KEY")),
+        "billed": True,
+        "policy": "primary-then-free",
+        "note": (
+            "A ChatGPT Plus/Pro subscription does not include API access. The only "
+            "official way to call these models from Free-Ares is an OpenAI API key, "
+            "which is billed per token by OpenAI. Without the opt-in variable the "
+            "key is ignored and Free-Ares stays on free models."
+        ),
+        "docs": "docs/ai-providers.md",
     }
 
 

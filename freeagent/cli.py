@@ -14,9 +14,11 @@ from pathlib import Path
 from . import __version__
 from .isolation import default_isolation
 from .models import (
+    PRIMARY_OPT_IN_ENV,
     FreeModelError,
     MissingCredentialError,
     describe_models,
+    describe_primary_models,
     refresh_openrouter_free,
 )
 
@@ -156,12 +158,15 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
     from .ai.health import ProviderHealth
 
     health = ProviderHealth(project.internal_dir / "ai" / "health.json")
+    from .models import primary_model
+
     router = ModelRouter(
         catalog,
         pin=args.model,
         providers=ROUTABLE_PROVIDERS,
         availability=available_providers,
         health=health,
+        primary=primary_model(),
     )
     journal = None
     if not args.dry_run:
@@ -248,6 +253,19 @@ def _cmd_models(args: argparse.Namespace) -> int:
             mark = "local"
         elif entry["configured"]:
             mark = "ready"
+        else:
+            mark = "needs " + entry["env"]
+        print(f"  [{mark:>22}] {entry['id']}")
+        print(f"                         {entry['label']} — {entry['note']}")
+    primary = describe_primary_models()
+    print("\nPrimary model (official OpenAI API, billed, opt-in):")
+    for entry in primary:
+        if not entry["enabled"]:
+            mark = "off: set " + PRIMARY_OPT_IN_ENV
+        elif entry["selected"]:
+            mark = "selected"
+        elif entry["configured"]:
+            mark = "available"
         else:
             mark = "needs " + entry["env"]
         print(f"  [{mark:>22}] {entry['id']}")

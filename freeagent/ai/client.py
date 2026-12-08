@@ -409,6 +409,25 @@ class MistralClient(OpenAICompatClient):
     model_prefix = "mistral/"
 
 
+class OpenAIClient(OpenAICompatClient):
+    """Official OpenAI API (the user's ChatGPT account).
+
+    A ChatGPT subscription does not include API access: this adapter is only
+    built for ids in ``models.PRIMARY_MODELS`` and only after the explicit
+    ``FREEAGENT_ALLOW_PAID_PRIMARY=1`` opt-in, because every call is billed.
+    """
+
+    provider = "openai"
+    provider_label = "OpenAI"
+    key_env = "OPENAI_API_KEY"
+    default_base_url = "https://api.openai.com/v1"
+    model_prefix = "openai/"
+    missing_key_hint = (
+        "Create a key at https://platform.openai.com/api-keys. This is the "
+        "official billed API; a ChatGPT subscription does not include it."
+    )
+
+
 class OllamaClient(OpenAICompatClient):
     provider = "ollama"
     provider_label = "Ollama"

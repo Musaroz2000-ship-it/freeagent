@@ -130,6 +130,9 @@ export type ProviderHealthState = {
   latency_ms_last: number | null
   ready?: boolean
   routable?: boolean
+  paid?: boolean
+  label?: string
+  seen?: boolean
 }
 
 export type ProvidersResponse = {
@@ -137,6 +140,23 @@ export type ProvidersResponse = {
   ready_providers: string[]
   routable_providers: string[]
   policy: string
+  primary?: string | null
+}
+
+export type PrimaryStatus = {
+  official: boolean
+  enabled: boolean
+  ready: boolean
+  model: string | null
+  options: { id: string; label: string; note: string }[]
+  opt_in_env: string
+  model_env: string
+  key_env: string
+  key_present: boolean
+  billed: boolean
+  policy: string
+  note: string
+  docs: string
 }
 
 export type ModelStats = {

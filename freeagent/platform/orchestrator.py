@@ -72,11 +72,14 @@ class Orchestrator:
         cache_dir = project.cache_dir if use_catalog_cache else None
         self.catalog = catalog if catalog is not None else ModelCatalog.load_platform(cache_dir)
         self.health = health
+        from ..models import primary_model
+
         self.router = router or ModelRouter(
             self.catalog,
             providers=ROUTABLE_PROVIDERS,
             availability=available_providers,
             health=health,
+            primary=primary_model(),
         )
         self.workspace = project.tool_workspace()
         self.runtime = AgentRuntime(

@@ -16,6 +16,7 @@ DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
 # Providers with a working adapter. Availability (keys, local daemon) is checked
 # separately by ModelRouter so a provider is only chosen when it can answer.
 ROUTABLE_PROVIDERS: tuple[str, ...] = (
+    "openai",
     "openrouter",
     "google",
     "groq",
@@ -145,9 +146,7 @@ class ModelCatalog:
     def free(self, *, require_tools: bool = True) -> list[ModelInfo]:
         out = []
         for model in self.models():
-            try:
-                assert_free_model(model.id)
-            except Exception:
+            if not is_free_model(model.id):
                 continue
             if require_tools and not model.tools:
                 continue
@@ -175,8 +174,10 @@ class ModelRouter:
         availability: Callable[[], set[str]] | None = None,
         health: Any = None,
         weights: Mapping[str, Any] | None = None,
+        primary: str | None = None,
     ) -> None:
         self.catalog = catalog
+        self.primary = primary
         self.providers = tuple(providers) if providers is not None else None
         self.availability = availability
         self.health = health
@@ -206,9 +207,7 @@ class ModelRouter:
         avoid_provider: str | None,
         ready: set[str] | None,
     ) -> str | None:
-        try:
-            assert_free_model(model.id)
-        except Exception:
+        if not is_free_model(model.id):
             return "not a free model"
         if require_tools and not model.tools:
             return "no tool calling"
@@ -277,6 +276,27 @@ class ModelRouter:
     ) -> dict[str, Any]:
         hint_tuple = tuple(hints)
         task_kind = kind or classify_task(role, hints=hint_tuple)
+        if self.primary and not self.pin:
+            blocked = self._primary_blocked(
+                exclude=set(exclude), avoid_provider=avoid_provider
+            )
+            if blocked is None:
+                return {
+                    "role": role,
+                    "kind": task_kind,
+                    "chosen": self.primary,
+                    "primary": True,
+                    "pinned": False,
+                    "fallback": False,
+                    "pin": None,
+                    "policy": "primary-then-free",
+                    "weights_override": bool(self.weights),
+                    "providers": list(self.providers) if self.providers is not None else None,
+                    "ready_providers": sorted(self.availability()) if self.availability else None,
+                    "candidates": [],
+                    "rejected": [],
+                    "summary": f"primary model {self.primary!r} (official OpenAI API, billed)",
+                }
         accepted, rejected, fallback, ready = self._audit(
             exclude=set(exclude),
             require_tools=require_tools,
@@ -309,6 +329,28 @@ class ModelRouter:
             "rejected": rejected,
             "summary": self._summary(ranked, task_kind, fallback),
         }
+
+    def _primary_blocked(
+        self, *, exclude: set[str], avoid_provider: str | None
+    ) -> str | None:
+        """Why the primary model cannot be used now, or None when it can."""
+        if self.primary is None:
+            return "no primary model configured"
+        if self.primary in exclude:
+            return "already tried in this chain"
+        if avoid_provider == "openai":
+            return "avoiding the failed primary provider"
+        try:
+            assert_free_model(self.primary)
+        except Exception:
+            return "primary model is not enabled"
+        if self.providers is not None and "openai" not in self.providers:
+            return "no OpenAI adapter"
+        if self.availability is not None and "openai" not in self.availability():
+            return "OpenAI is not configured right now"
+        if self.health is not None and not self.health.allows("openai"):
+            return f"provider 'openai' is {self.health.reason('openai') or 'unavailable'}"
+        return None
 
     def _summary(self, ranked: list[Any], kind: str, fallback: bool) -> str:
         if not ranked:

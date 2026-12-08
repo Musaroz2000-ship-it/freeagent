@@ -5,6 +5,12 @@ accepted if it is on this allowlist, ends with ``:free`` (OpenRouter's free
 convention), is the OpenRouter free auto-router, or is a local Ollama model.
 Anything else raises :class:`FreeModelError`, so a typo or a copy-pasted paid
 model id can never silently start spending money.
+
+The one exception is deliberate and off by default: an official OpenAI key can
+be used as the *primary* model (the user's ChatGPT account) when
+``FREEAGENT_ALLOW_PAID_PRIMARY=1`` is set explicitly. Only ids listed in
+:data:`PRIMARY_MODELS` pass, they are reported as billed, and every other paid
+id stays refused.
 """
 
 from __future__ import annotations
@@ -88,6 +94,40 @@ FREE_MODELS: tuple[FreeModel, ...] = (
     ),
 )
 
+PRIMARY_OPT_IN_ENV = "FREEAGENT_ALLOW_PAID_PRIMARY"
+PRIMARY_MODEL_ENV = "FREEAGENT_PRIMARY_MODEL"
+_TRUTHY = {"1", "true", "yes", "on"}
+
+# Official OpenAI API models. A ChatGPT subscription does not include API
+# access: these ids are billed per token by OpenAI and only run when the user
+# sets the opt-in variable above.
+PRIMARY_MODELS: tuple[FreeModel, ...] = (
+    FreeModel(
+        "openai/gpt-4o-mini",
+        "openai",
+        "OPENAI_API_KEY",
+        "OpenAI GPT-4o mini",
+        base_url="https://api.openai.com/v1",
+        note="Official API, billed per token. Cheapest capable ChatGPT model.",
+    ),
+    FreeModel(
+        "openai/gpt-4.1-mini",
+        "openai",
+        "OPENAI_API_KEY",
+        "OpenAI GPT-4.1 mini",
+        base_url="https://api.openai.com/v1",
+        note="Official API, billed per token. Strong coding model.",
+    ),
+    FreeModel(
+        "openai/gpt-4o",
+        "openai",
+        "OPENAI_API_KEY",
+        "OpenAI GPT-4o",
+        base_url="https://api.openai.com/v1",
+        note="Official API, billed per token. Most expensive option here.",
+    ),
+)
+
 _ENV_BY_PROVIDER = {
     "openrouter": "OPENROUTER_API_KEY",
     "google": "GEMINI_API_KEY",
@@ -95,6 +135,7 @@ _ENV_BY_PROVIDER = {
     "cerebras": "CEREBRAS_API_KEY",
     "mistral": "MISTRAL_API_KEY",
     "ollama": "",
+    "openai": "OPENAI_API_KEY",
 }
 
 _DEFAULT_BASE = {
@@ -108,6 +149,7 @@ _PREFIX_BY_PROVIDER = (
     ("cerebras/", "cerebras"),
     ("mistral/", "mistral"),
     ("ollama/", "ollama"),
+    ("openai/", "openai"),
 )
 
 
@@ -124,15 +166,53 @@ def is_free_model(model_id: str) -> bool:
     return False
 
 
-def assert_free_model(model_id: str, allow_unknown: bool = False) -> None:
-    """Fail closed unless ``model_id`` is known to be free."""
+def primary_enabled() -> bool:
+    """True only when the user explicitly opted into a billed primary model."""
+    return os.getenv(PRIMARY_OPT_IN_ENV, "").strip().lower() in _TRUTHY
+
+
+def is_primary_model(model_id: str) -> bool:
+    return any(m.id == model_id for m in PRIMARY_MODELS)
+
+
+def primary_model() -> str | None:
+    """The configured billed primary model, or ``None`` when not opted in.
+
+    ``FREEAGENT_PRIMARY_MODEL`` picks one of :data:`PRIMARY_MODELS`; without it
+    the first allowlisted id with a key wins (cheapest first).
+    """
+    if not primary_enabled():
+        return None
+    wanted = os.getenv(PRIMARY_MODEL_ENV, "").strip()
+    if wanted:
+        return wanted if is_primary_model(wanted) else None
+    for model in PRIMARY_MODELS:
+        if os.getenv(model.env):
+            return model.id
+    return None
+
+
+def is_allowed_model(model_id: str) -> bool:
+    """Free ids always; paid primary ids only with the explicit opt-in."""
     if is_free_model(model_id):
+        return True
+    return primary_enabled() and is_primary_model(model_id)
+
+
+def assert_free_model(model_id: str, allow_unknown: bool = False) -> None:
+    """Fail closed unless ``model_id`` is free or an opted-in primary model."""
+    if is_allowed_model(model_id):
         return
     message = (
         f"{model_id!r} is not on the free allowlist, so it may cost money. "
         "Use `freeagent models` to see allowed ids, or pass --allow-unknown-model "
         "if you are certain the provider will not bill you."
     )
+    if is_primary_model(model_id):
+        message += (
+            f" This is an official OpenAI id; set {PRIMARY_OPT_IN_ENV}=1 to allow "
+            "the billed primary model."
+        )
     if allow_unknown:
         warnings.warn(message + " Proceeding anyway.", stacklevel=2)
         return
@@ -171,8 +251,8 @@ def auto_select_model() -> str:
 
 
 def credentials_for(model_id: str) -> tuple[str, str | None]:
-    """Return (api_key, base_url) for a free model id."""
-    entry = next((m for m in FREE_MODELS if m.id == model_id), None)
+    """Return (api_key, base_url) for a free or opted-in primary model id."""
+    entry = next((m for m in FREE_MODELS + PRIMARY_MODELS if m.id == model_id), None)
     if entry is not None:
         env, base_url, local = entry.env, entry.base_url, entry.local
     else:
@@ -215,6 +295,23 @@ def resolve_llm(model: str | None = None, temperature: float = 0.2, allow_unknow
 
 
 def describe_models() -> list[dict]:
+    rows = [
+        {
+            "id": m.id,
+            "provider": m.provider,
+            "env": m.env or "(none)",
+            "configured": m.configured,
+            "label": m.label,
+            "note": m.note,
+            "paid": False,
+        }
+        for m in FREE_MODELS
+    ]
+    return rows
+
+
+def describe_primary_models() -> list[dict]:
+    """The opt-in billed primary models, with their real state."""
     return [
         {
             "id": m.id,
@@ -223,8 +320,12 @@ def describe_models() -> list[dict]:
             "configured": m.configured,
             "label": m.label,
             "note": m.note,
+            "paid": True,
+            "primary": True,
+            "enabled": primary_enabled(),
+            "selected": primary_model() == m.id,
         }
-        for m in FREE_MODELS
+        for m in PRIMARY_MODELS
     ]
 
 

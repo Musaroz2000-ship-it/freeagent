@@ -170,6 +170,23 @@ Cost and safety rules, all enforced in code:
   and wakes on the next tool call.
 - The server pauses every known VM on shutdown.
 
+## Models: your ChatGPT first, free models as backup
+
+Free-Ares runs on free models only. If you want your own ChatGPT model to lead,
+connect the **official OpenAI API** (a ChatGPT subscription alone does not grant
+API access):
+
+```bash
+export OPENAI_API_KEY=sk-...                # official key, billed per token
+export FREEAGENT_ALLOW_PAID_PRIMARY=1       # explicit consent to billed calls
+```
+
+The router then uses `openai/gpt-4o-mini` (or `FREEAGENT_PRIMARY_MODEL`) first
+and switches to the free chain on quota, timeout, auth or provider errors,
+keeping the same plan, files and transcript. Without the opt-in variable the key
+is ignored and every paid id is refused. Details, limits and the list of allowed
+ids: [`docs/ai-providers.md`](docs/ai-providers.md).
+
 ## Free-model routing and quota
 
 Every model id passes `assert_free_model`; only `*:free`, `openrouter/free`,

@@ -7,9 +7,14 @@ models and free services.
 - Python package `freeagent` built on the OpenHands Software Agent SDK
   (`openhands-sdk`, `openhands-tools`). Agent tools: `terminal`, `file_editor`,
   `task_tracker`.
-- Hard invariant: **never allow a paid model**. All model ids pass through
-  `freeagent/models.py:assert_free_model`. Only allowlisted ids, `*:free`,
-  `openrouter/free`, and `ollama/*` are permitted.
+- Hard invariant: **no paid model runs unless the user explicitly opts in**.
+  All model ids pass through `freeagent/models.py:assert_free_model`. Free
+  allowlist, `*:free`, `openrouter/free` and `ollama/*` always pass. The only
+  paid exception is a closed list of official OpenAI ids (`PRIMARY_MODELS`)
+  and only with `FREEAGENT_ALLOW_PAID_PRIMARY=1` plus `OPENAI_API_KEY`; without
+  the opt-in the key is ignored and those ids are refused. `is_free_model`
+  stays strict, so catalogs and rankings never include a paid id. Docs:
+  `docs/ai-providers.md`.
 
 ## Commands
 ```bash
@@ -42,9 +47,11 @@ python scripts/documents_smoke.py # live PDF/DOCX/XLSX/CSV/TXT check in an E2B s
 - `freeagent/ai/` — AI Router plumbing (stdlib-only). `journal.py` records one row
   per model HTTP attempt in SQLite (`<data>/ai/journal.db`; CLI runs use
   `<project>/.freeagent/ai/journal.db`). `client.py` defines `ChatClient` and the
-  OpenAI-compatible adapters (OpenRouter, Gemini, Groq, Cerebras, Mistral, Ollama);
-  `providers.py` maps a model id to its provider, base URL and key env, and
-  `build_client()` returns the matching adapter. `catalog.py` merges the static
+  OpenAI-compatible adapters (OpenAI, OpenRouter, Gemini, Groq, Cerebras,
+  Mistral, Ollama); `providers.py` maps a model id to its provider, base URL and
+  key env, marks the paid ones (`ProviderSpec.paid`), and `build_client()`
+  returns the matching adapter. A paid provider is only "ready" when the user
+  opted in (`FREEAGENT_ALLOW_PAID_PRIMARY=1`). `catalog.py` merges the static
   allowlist with live listings (OpenRouter `/models`, local Ollama `/api/tags`)
   and keeps Gemini/Groq/Cerebras/Mistral on the static list; caches are per
   provider (`models-<provider>.json`) with stale-cache fallback.

@@ -24,10 +24,19 @@ class ProviderSpec:
     key_env: str
     model_prefix: str = ""
     local: bool = False
+    paid: bool = False
     headers: tuple[tuple[str, str], ...] = ()
 
 
 PROVIDERS: tuple[ProviderSpec, ...] = (
+    ProviderSpec(
+        "openai",
+        "OpenAI (ChatGPT API)",
+        "https://api.openai.com/v1",
+        "OPENAI_API_KEY",
+        model_prefix="openai/",
+        paid=True,
+    ),
     ProviderSpec(
         "openrouter",
         "OpenRouter",
@@ -78,6 +87,7 @@ _BY_ID = {spec.id: spec for spec in PROVIDERS}
 
 # Mirrors the LiteLLM-style prefixes used by FREE_MODELS.
 _PREFIXES: tuple[tuple[str, str], ...] = (
+    ("openai/", "openai"),
     ("openrouter/", "openrouter"),
     ("gemini/", "google"),
     ("groq/", "groq"),
@@ -92,13 +102,24 @@ _ready_cache: tuple[float, frozenset[str]] | None = None
 
 
 def provider_ready(provider: str, *, timeout: float = 0.6) -> bool:
-    """True when the provider can be called right now: key present or daemon up."""
+    """True when the provider can be called right now: key present or daemon up.
+
+    A paid provider additionally needs the explicit primary opt-in, so an
+    ``OPENAI_API_KEY`` in the environment never starts spending on its own.
+    """
     spec = _BY_ID.get(provider)
     if spec is None:
         return False
     if spec.local:
         return _models._ollama_up(timeout=timeout)
+    if spec.paid and not _models.primary_enabled():
+        return False
     return bool(os.getenv(spec.key_env, ""))
+
+
+def provider_is_paid(provider: str) -> bool:
+    spec = _BY_ID.get(provider)
+    return bool(spec and spec.paid)
 
 
 def available_providers(*, refresh: bool = False, timeout: float = 0.6) -> set[str]:
@@ -184,9 +205,11 @@ def build_client(model_id: str, *, api_key: str | None = None, **kwargs: Any) ->
         GroqClient,
         MistralClient,
         OllamaClient,
+        OpenAIClient,
     )
 
     clients = {
+        "openai": OpenAIClient,
         "openrouter": OpenRouterClient,
         "google": GeminiClient,
         "groq": GroqClient,
