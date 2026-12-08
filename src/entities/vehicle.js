@@ -109,6 +109,12 @@ export class Vehicle {
         new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.7 }));
       stripe.position.set(0, 0.62 + H * 0.2, 0); this.group.add(stripe);
     }
+    const spot = new THREE.SpotLight(0xfff0c0, 0, 42, 0.5, 0.55, 1.1);
+    spot.position.set(0, 0.95, L / 2 - 0.2);
+    spot.target.position.set(0, -0.2, L / 2 + 18);
+    this.group.add(spot, spot.target);
+    this.headSpot = spot;
+
     if (this.isTaxi) {
       const sign = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.25, 0.35),
         new THREE.MeshStandardMaterial({ color: 0xffe9a0, emissive: 0xffd166, emissiveIntensity: 0.9 }));
@@ -117,6 +123,18 @@ export class Vehicle {
   }
 
   get forward() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
+
+  setHeadlights(on) {
+    if (this.headSpot) this.headSpot.intensity = on ? 3.2 : 0;
+  }
+
+  _updateSiren(dt) {
+    if (!this.isPolice || !this.sirenL) return;
+    this.blink = (this.blink || 0) + dt * 7;
+    const on = Math.sin(this.blink) > 0;
+    this.sirenL.material.emissiveIntensity = on ? 2.6 : 0.2;
+    this.sirenR.material.emissiveIntensity = on ? 0.2 : 2.6;
+  }
 
   place(x, z, yaw = 0) {
     this.pos.set(x, 0, z);
@@ -199,11 +217,24 @@ export class Vehicle {
     this.headMat.emissiveIntensity = game?.nightFactor > 0.4 ? 1.6 : 0.5;
   }
 
-  updateAI(dt, target, city, game) {
+  updateAI(dt, target, city, game, pathfind = false) {
     // road-graph navigation toward target
     if (!this.ai) this.ai = { node: city.nearestNode(this.pos.x, this.pos.z), next: null, stuck: 0 };
     const ai = this.ai;
-    if (!ai.next || Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z) < 14) {
+    if (pathfind) {
+      ai.repath = (ai.repath ?? 0) - dt;
+      if (!ai.path || ai.repath <= 0) {
+        const start = city.nearestNode(this.pos.x, this.pos.z);
+        const goal = city.nearestNode(target.x, target.z);
+        ai.path = city.findPath(start.id, goal.id).slice(1);
+        ai.repath = 1.4;
+      }
+      while (ai.path.length && Math.hypot(ai.path[0].x - this.pos.x, ai.path[0].z - this.pos.z) < 15) ai.path.shift();
+      ai.next = ai.path[0] || city.nearestNode(target.x, target.z);
+      const playerDist = Math.hypot(target.x - this.pos.x, target.z - this.pos.z);
+      const nodeDist = Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z);
+      if (playerDist < 45 || (!ai.path.length && nodeDist < 20)) ai.next = target;
+    } else if (!ai.next || Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z) < 14) {
       ai.node = city.nearestNode(this.pos.x, this.pos.z);
       const nodes = city.roadGraph.nodes;
       let best = null, bestD = Infinity;
@@ -220,9 +251,10 @@ export class Vehicle {
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     const dist = Math.hypot(dx, dz);
-    const steer = Math.max(-1, Math.min(1, diff * 2));
-    const throttle = dist > 30 ? 1 : 0.35;
-    this.update(dt, { throttle, steer, brake: 0 }, game);
+    const steer = Math.max(-1, Math.min(1, diff * 2.2));
+    const arrived = Math.hypot(target.x - this.pos.x, target.z - this.pos.z) < 7;
+    const throttle = arrived ? 0 : dist > 30 ? (Math.abs(diff) > 1.2 ? 0.45 : 1) : 0.35;
+    this.update(dt, { throttle, steer, brake: arrived ? 1 : 0 }, game);
 
     // stuck recovery
     if (Math.abs(this.speed) < 1.5) ai.stuck += dt; else ai.stuck = 0;

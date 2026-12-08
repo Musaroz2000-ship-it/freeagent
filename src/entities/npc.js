@@ -235,7 +235,8 @@ export class NPCManager {
     // police pursuit
     for (const v of this.police) {
       v.sirenOn = true;
-      v.updateAI(dt, player.pos, this.city, game);
+      v._updateSiren(dt);
+      v.updateAI(dt, player.pos, this.city, game, true);
       const d = Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z);
       if (d < 9 && !player.inVehicle) game.onBusted();
       else if (d < 16 && player.inVehicle && Math.abs(player.inVehicle.speed) < 4) game.onBusted();

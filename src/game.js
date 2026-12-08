@@ -262,6 +262,8 @@ export class Game {
       const steer = axis.x;
       const brake = this.input.down('Space') ? 1 : 0;
       v.update(dt, { throttle, steer, brake }, this);
+      v.setHeadlights(this.nightFactor > 0.35);
+      v._updateSiren(dt);
       this.player.pos.copy(v.pos);
       this.player.yaw = v.yaw;
       if (this.mouseIdle > 1.2) {
@@ -419,6 +421,7 @@ export class Game {
     v.driver = null;
     const side = new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)).multiplyScalar(v.spec.width / 2 + 1.2);
     this.player.pos.set(v.pos.x + side.x, 0, v.pos.z + side.z);
+    v.setHeadlights(false);
     this.player.inVehicle = null;
     this.player.group.visible = true;
     this.player.vel.set(0, 0, 0);

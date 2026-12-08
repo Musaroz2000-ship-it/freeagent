@@ -1,0 +1,13 @@
+import puppeteer from 'puppeteer-core';
+const url = process.argv[2];
+const browser = await puppeteer.launch({executablePath:'/usr/bin/chromium',headless:'new',args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page = await browser.newPage();
+await page.setViewport({width:1280,height:720});
+page.on('pageerror', e=>console.log('PAGEERROR', e.message));
+page.on('requestfailed', r=>console.log('REQFAIL', r.url()));
+await page.goto(url, {waitUntil:'networkidle2', timeout:60000});
+await page.waitForFunction(()=>window.__game && window.__game.city, {timeout:60000});
+await new Promise(r=>setTimeout(r,1200));
+await page.screenshot({path:'tests/shot-menu.png'});
+console.log('menu shot ok');
+await browser.close();

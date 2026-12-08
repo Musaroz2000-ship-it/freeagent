@@ -241,6 +241,30 @@ export class City {
     return this.roadGraph.nodes[this.roadGraph.idx(i, j)];
   }
 
+  findPath(startId, goalId) {
+    const nodes = this.roadGraph.nodes;
+    if (startId === goalId) return [nodes[goalId]];
+    const prev = new Map();
+    const seen = new Set([startId]);
+    const queue = [startId];
+    while (queue.length) {
+      const id = queue.shift();
+      if (id === goalId) {
+        const path = [];
+        let cur = id;
+        while (cur !== undefined) { path.push(nodes[cur]); cur = prev.get(cur); }
+        return path.reverse();
+      }
+      for (const nb of nodes[id].neighbors) {
+        if (seen.has(nb)) continue;
+        seen.add(nb);
+        prev.set(nb, id);
+        queue.push(nb);
+      }
+    }
+    return [nodes[goalId]];
+  }
+
   randomRoadNode(minDist = 0, from = null, maxDist = 1e9) {
     const nodes = this.roadGraph.nodes;
     for (let t = 0; t < 60; t++) {
