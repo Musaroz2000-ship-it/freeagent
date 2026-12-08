@@ -220,7 +220,7 @@ export class Menus {
         let disabled = st.money < item.price;
         let label = null;
         if (item.kind === 'weapon' && st.weapons[item.id]) { disabled = true; label = 'OWNED'; }
-        addItem(item, disabled, () => g.purchase(item));
+        addItem(item, disabled, () => g.purchase(item), label);
       }
     }
     $('shop-money').textContent = `Cash: $${st.money.toLocaleString('en-US')}`;
