@@ -18,11 +18,18 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
+import mimetypes
 import os
+import posixpath
+import re
+import shutil
 import sys
 import threading
 import time
+import urllib.parse
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -36,6 +43,39 @@ PROTOCOL = 1
 MAX_TEXT_CHARS = 200_000
 MAX_TABS = 8
 DEFAULT_TIMEOUT_MS = 20_000
+MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
+MAX_DOWNLOAD_SECONDS = 120
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+DOWNLOAD_DIR = "downloads"
+
+
+def clean_name(name: str, *, fallback: str = "download") -> str:
+    """Reduce any header or URL fragment to a plain file name."""
+    text = (name or "").replace("\\", "/").split("/")[-1]
+    text = "".join(ch for ch in text if ch.isprintable() and ch not in '\x00<>:"|?*').strip(" .")
+    if not text or text in {".", ".."}:
+        return fallback
+    return text[:120]
+
+
+def download_filename(headers: dict[str, str], url: str) -> str:
+    """Pick the name the server suggests, then the URL, then ``download``."""
+    disposition = (headers.get("content-disposition") or "").strip()
+    name = ""
+    encoded = re.search(r"filename\*\s*=\s*([^;]+)", disposition, re.IGNORECASE)
+    if encoded:
+        value = encoded.group(1).strip().strip('"')
+        if "''" in value:
+            value = value.split("''", 1)[1]
+        name = urllib.parse.unquote(value)
+    if not name:
+        plain = re.search(r'filename\s*=\s*"?([^";]+)"?', disposition, re.IGNORECASE)
+        name = plain.group(1).strip() if plain else ""
+    if not name:
+        path = urllib.parse.urlsplit(url).path
+        name = posixpath.basename(path.rstrip("/"))
+    return clean_name(name)
 
 
 class BrowserError(RuntimeError):
@@ -97,6 +137,19 @@ class BrowserService:
                 str(request.get("value") or ""),
                 submit=bool(request.get("submit")),
                 timeout_ms=int(request.get("timeout_ms") or DEFAULT_TIMEOUT_MS),
+            )
+        if action == "download":
+            target = str(request.get("url") or "")
+            if target:
+                self.policy.check_or_raise(target)
+            elif not (request.get("selector") or request.get("text")):
+                raise BrowserError("bad_request", "download needs a url, selector or text")
+            return self.driver.download(
+                url=target or None,
+                selector=request.get("selector"),
+                text=request.get("text"),
+                timeout_ms=int(request.get("timeout_ms") or DEFAULT_TIMEOUT_MS),
+                max_bytes=int(request.get("max_bytes") or MAX_DOWNLOAD_BYTES),
             )
         if action == "tabs":
             return self.driver.tabs(op=str(request.get("op") or "list"), index=request.get("index"))
@@ -391,6 +444,153 @@ class PlaywrightDriver:
                 {"index": position, "url": page.url, "title": self._title(page)}
                 for position, page in enumerate(pages)
             ],
+        }
+
+    # -- downloads --------------------------------------------------------
+
+    @property
+    def downloads_dir(self) -> Path:
+        path = self.state_path.parent / DOWNLOAD_DIR
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _request_with_redirects(
+        self, request: Any, url: str, *, max_bytes: int, timeout_ms: int
+    ) -> tuple[Any, list[str]]:
+        """Fetch ``url`` one hop at a time so the policy checks every redirect."""
+        current = url
+        hops: list[str] = []
+        for _ in range(MAX_REDIRECTS + 1):
+            decision = self.policy.check(current)
+            if not decision.allowed:
+                raise BrowserBlocked(decision.reason, current)
+            response = request.get(
+                current, max_redirects=0, timeout=timeout_ms, fail_on_status_code=False
+            )
+            headers = dict(getattr(response, "headers", None) or {})
+            status = int(getattr(response, "status", 0) or 0)
+            if status in REDIRECT_STATUSES:
+                location = headers.get("location") or ""
+                response.dispose()
+                if not location:
+                    raise BrowserError("bad_redirect", f"{status} without a Location header")
+                hops.append(current)
+                current = urllib.parse.urljoin(current, location)
+                continue
+            if not 200 <= status < 300:
+                response.dispose()
+                raise BrowserError("http_status", f"{status} from {current}")
+            length = headers.get("content-length") or ""
+            if length.isdigit() and int(length) > max_bytes:
+                response.dispose()
+                raise BrowserError("too_large", f"{length} bytes, limit {max_bytes}")
+            return response, hops
+        raise BrowserError("too_many_redirects", f"more than {MAX_REDIRECTS} redirects")
+
+    def download(
+        self,
+        *,
+        url: str | None = None,
+        selector: str | None = None,
+        text: str | None = None,
+        timeout_ms: int = DEFAULT_TIMEOUT_MS,
+        max_bytes: int = MAX_DOWNLOAD_BYTES,
+    ) -> dict[str, Any]:
+        limit = max(1024, min(int(max_bytes or MAX_DOWNLOAD_BYTES), MAX_DOWNLOAD_BYTES))
+        timeout = max(1000, min(int(timeout_ms or DEFAULT_TIMEOUT_MS), MAX_DOWNLOAD_SECONDS * 1000))
+        target_dir = self.downloads_dir / uuid.uuid4().hex[:12]
+        target_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if url:
+                return self._download_url(url, target_dir, limit, timeout)
+            return self._download_click(selector, text, target_dir, limit, timeout)
+        except Exception:
+            shutil.rmtree(target_dir, ignore_errors=True)
+            raise
+
+    def _download_url(self, url: str, target_dir: Path, limit: int, timeout: int) -> dict[str, Any]:
+        response, hops = self._request_with_redirects(
+            self._context.request, url, max_bytes=limit, timeout_ms=timeout
+        )
+        try:
+            headers = dict(getattr(response, "headers", None) or {})
+            final_url = str(getattr(response, "url", "") or url)
+            body = response.body()
+        finally:
+            response.dispose()
+        if len(body) > limit:
+            raise BrowserError("too_large", f"{len(body)} bytes, limit {limit}")
+        path = target_dir / download_filename(headers, final_url)
+        path.write_bytes(body)
+        return self._download_meta(
+            path,
+            body=body,
+            url=final_url,
+            requested=url,
+            content_type=headers.get("content-type") or "",
+            hops=hops,
+        )
+
+    def _download_click(
+        self, selector: str | None, text: str | None, target_dir: Path, limit: int, timeout: int
+    ) -> dict[str, Any]:
+        page = self.page
+        if selector:
+            locator = page.locator(selector)
+        elif text:
+            locator = page.get_by_role("link", name=text)
+            if locator.count() == 0:
+                locator = page.get_by_text(text)
+        else:
+            raise BrowserError("bad_request", "download needs a url, selector or text")
+        if locator.count() == 0:
+            raise BrowserError("not_found", "no element matches")
+        with page.expect_download(timeout=timeout) as info:
+            locator.first.click(timeout=timeout)
+        download = info.value
+        decision = self.policy.check(download.url)
+        if not decision.allowed:
+            download.cancel()
+            raise BrowserBlocked(decision.reason, download.url)
+        failure = download.failure()
+        if failure:
+            raise BrowserError("download_failed", str(failure)[:300])
+        path = target_dir / clean_name(download.suggested_filename)
+        download.save_as(str(path))
+        size = path.stat().st_size
+        if size > limit:
+            path.unlink(missing_ok=True)
+            raise BrowserError("too_large", f"{size} bytes, limit {limit}")
+        return self._download_meta(
+            path,
+            body=path.read_bytes(),
+            url=download.url,
+            requested=download.url,
+            content_type="",
+            hops=[],
+        )
+
+    @staticmethod
+    def _download_meta(
+        path: Path,
+        *,
+        body: bytes,
+        url: str,
+        requested: str,
+        content_type: str,
+        hops: list[str],
+    ) -> dict[str, Any]:
+        guessed = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return {
+            "ok": True,
+            "path": str(path),
+            "filename": path.name,
+            "size": len(body),
+            "content_type": (content_type or guessed).split(";")[0].strip() or guessed,
+            "url": url,
+            "requested_url": requested,
+            "redirects": hops,
+            "sha256": hashlib.sha256(body).hexdigest(),
         }
 
     def state(self, *, op: str = "save") -> dict[str, Any]:

@@ -31,10 +31,11 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
 ```
 
 ## Layout
-- `freeagent/safefs.py` — the only sanctioned way to read the local workspace:
-  `SafeRoot` walks path components with `dir_fd` + `O_NOFOLLOW`, refuses
-  absolute paths, `..` and `.git`, and never follows a symlink. Used by the git
-  tools (`read_entry`), verification checks, `cloud_sync` and the file tree.
+- `freeagent/safefs.py` — the only sanctioned way to read or write the local
+  workspace: `SafeRoot` walks path components with `dir_fd` + `O_NOFOLLOW`,
+  refuses absolute paths, `..` and `.git`, and never follows a symlink. Used by
+  the git tools (`read_entry`), verification checks, `cloud_sync`, the file tree
+  and `browser_download` (`mkdir` + `write_bytes`).
 - `freeagent/models.py` — free-model registry, guard, credentials, LLM factory.
 - `freeagent/prompt.py` — core policy + loads `playbooks/*.md`.
 - `freeagent/ai/` — AI Router plumbing (stdlib-only). `journal.py` records one row
@@ -150,7 +151,8 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
   opened, `daemon.py` runs in the sandbox (one Chromium, JSON endpoint on
   `127.0.0.1:8765`, `serve`/`client` subcommands), `session.py` (`BrowserSession`)
   uploads the daemon, installs Playwright, starts it in the background and posts
-  one action per call, `tools.py` the `browser_*` tools.
+  one action per call, `tools.py` the `browser_*` tools (including
+  `browser_download`, which saves through `SafeRoot` into `downloads/`).
   Invariants: every URL goes through `UrlPolicy` twice (server and daemon, on
   navigation and on every redirect); private/loopback/link-local/CGNAT/metadata
   addresses, `*.internal`, non-http(s) schemes, URLs with embedded credentials and
@@ -158,7 +160,18 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
   no server secret reaches Chromium; form values are never stored; the storage
   state and screenshots live in `<project>/.freeagent/browser/` with mode 0600.
   E2B only (TaskCloud cannot host Chromium) — `browser_available` in
-  `/api/health` tells the UI. Docs: `docs/browser.md`.
+  `/api/health` tells the UI. Downloads: 5 MiB default and hard cap, 60 s
+  default / 120 s cap, at most 2 per project (`busy` beyond that), 5 redirects,
+  destination always workspace-relative (`downloads/` by default), existing
+  files never overwritten, mode 0644 and never executed. The daemon writes to
+  `/home/user/.freeagent-browser/downloads/<token>/`, the server pulls the bytes
+  with `CloudComputer.read_bytes` (binary; `read_file` is text-only and
+  app-dir-bound) and deletes the token directory. Every hop of a download
+  redirect goes through `UrlPolicy` because the daemon requests with
+  `max_redirects=0` and follows `Location` itself. Metadata (name, MIME, size,
+  source URL, redirect chain, sha256, time) goes back to the model and into the
+  private ledger `<project>/.freeagent/browser/downloads.json`. Docs:
+  `docs/browser.md`.
 - `freeagent/telegram/` — Telegram front-end. `client.py` (Bot API over stdlib),
   `api.py` (Free-Ares REST client with session login), `state.py` (per-chat
   project/run), `bot.py` (commands, progress watcher, uploads, inline buttons).
@@ -170,7 +183,7 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
 - `freeagent/templates/` — runnable starter projects copied by `scaffold`.
 - `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform,
   `test_server_*` (web platform), `test_cloud`, `test_e2b`, `test_browser_*`
-  (policy, daemon, session, tools), `test_telegram` and
+  (policy, daemon, session, tools, download), `test_telegram` and
   `test_integration_telegram_flow` (Telegram → API → engine → cloud computer).
   `tests/conftest.py` provides `ScriptedModel`, which replaces only the OpenRouter
   HTTP call; the agent loop, tools and executor under test are real.
@@ -222,6 +235,16 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
 - `pip install playwright` alone is not enough: `sudo playwright install-deps
   chromium` installs the system libraries (E2B gives the user passwordless sudo).
 - Tests never need Chromium: `FakeDriver`/`FakeSession`/`FakeComputer` replace it.
+- Download redirects are followed by hand: `APIRequestContext.get(...,
+  max_redirects=0)` returns the 3xx, then the daemon joins `Location` and checks
+  the policy again. Do not switch to the default redirect handling — it would
+  hide intermediate hops from the policy.
+- httpbin answers `403` for `redirect-to` targets in private ranges, so the live
+  smoke uses `https://httpbin.org/redirect/2` for the redirect check; the
+  metadata-redirect case is covered by unit tests instead.
+- A failed download must not leave state behind: the daemon removes its token
+  directory on error, and the server refuses any path outside
+  `/home/user/.freeagent-browser/downloads/` before reading or deleting.
 
 ## Web platform notes
 - Product name is **Free-Ares**; the import package stays `freeagent`.

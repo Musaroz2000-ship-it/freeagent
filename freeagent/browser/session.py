@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import base64
 import json
+import posixpath
 import shlex
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -30,6 +32,9 @@ INSTALL_TIMEOUT = 900
 ACTION_TIMEOUT = 120
 MAX_TRANSFER_BYTES = 8 * 1024 * 1024
 WRITE_CHUNK = 40_000
+MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
+MAX_DOWNLOAD_SECONDS = 120
+MAX_CONCURRENT_DOWNLOADS = 2
 
 
 class BrowserUnavailable(RuntimeError):
@@ -65,6 +70,7 @@ class BrowserSession:
         self.policy = policy or UrlPolicy()
         self.on_event = on_event
         self._log_path = f"{REMOTE_DIR}/daemon.log"
+        self._download_slots = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
 
     # -- transport --------------------------------------------------------
 
@@ -217,6 +223,66 @@ class BrowserSession:
                 raise BrowserBlocked(message)
             raise BrowserError(code, message)
         return reply
+
+    def download(
+        self,
+        *,
+        url: str | None = None,
+        selector: str | None = None,
+        text: str | None = None,
+        timeout: float = 60.0,
+        max_bytes: int = MAX_DOWNLOAD_BYTES,
+    ) -> dict[str, Any]:
+        """Download into the sandbox and return ``{"data": bytes, ...metadata}``.
+
+        The file is read back through the E2B files API and the sandbox copy is
+        removed immediately; the caller decides where (and whether) to keep it.
+        """
+        if url:
+            self.policy.check_or_raise(str(url))
+        elif not (selector or text):
+            raise BrowserError("bad_request", "download needs a url, selector or text")
+        limit = max(1024, min(int(max_bytes), MAX_DOWNLOAD_BYTES))
+        wait = max(1.0, min(float(timeout), MAX_DOWNLOAD_SECONDS))
+        if not self._download_slots.acquire(blocking=False):
+            raise BrowserError("busy", f"at most {MAX_CONCURRENT_DOWNLOADS} downloads at a time")
+        try:
+            self.ensure()
+            self._emit("browser_download", target=str(url or selector or text)[:300])
+            reply = self._client(
+                {
+                    "action": "download",
+                    "url": url,
+                    "selector": selector,
+                    "text": text,
+                    "timeout_ms": int(wait * 1000),
+                    "max_bytes": limit,
+                },
+                timeout=wait + 30,
+            )
+            if not reply.get("ok"):
+                code = str(reply.get("error") or "browser")
+                message = str(reply.get("message") or "")
+                if code == "blocked":
+                    raise BrowserBlocked(message)
+                raise BrowserError(code, message)
+            remote = str(reply.get("path") or "")
+            if not remote.startswith(f"{REMOTE_DIR}/downloads/"):
+                raise BrowserError("download_failed", f"unexpected path {remote!r}")
+            try:
+                data = self.computer.read_bytes(remote, max_bytes=limit)
+            except ValueError as exc:
+                raise BrowserError("too_large", str(exc)) from None
+            finally:
+                try:
+                    self._run(f"rm -rf {shlex.quote(posixpath.dirname(remote))}", timeout=30)
+                except Exception:  # cleanup must not hide the real failure
+                    pass
+            if len(data) > limit:
+                raise BrowserError("too_large", f"{len(data)} bytes, limit {limit}")
+            return {**reply, "size": len(data), "data": data}
+        finally:
+            self._download_slots.release()
 
     def stop(self) -> None:
         try:

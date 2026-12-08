@@ -188,6 +188,54 @@ class SafeRoot:
             if entry.kind == DIR and entry.name not in skip_dirs:
                 yield from self._walk([*parts, entry.name], f"{path}/", depth + 1, max_depth, skip_dirs)
 
+    # -- writes -----------------------------------------------------------
+
+    def mkdir(self, rel: str, *, mode: int = 0o755) -> None:
+        """Create ``rel`` and its parents without following any symlink."""
+        parts = safe_parts(rel)
+        fd = os.dup(self._fd)
+        try:
+            for part in parts:
+                try:
+                    os.mkdir(part, mode=mode, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                child = os.open(
+                    part,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=fd,
+                )
+                os.close(fd)
+                fd = child
+        except OSError as exc:
+            raise SafePathError(exc.strerror or str(exc)) from None
+        finally:
+            os.close(fd)
+
+    def write_bytes(self, rel: str, data: bytes, *, mode: int = 0o644) -> int:
+        """Write a regular file under the root; refuses symlinks at every step."""
+        parts = safe_parts(rel)
+        try:
+            with self._parent(parts) as (fd, name):
+                file_fd = os.open(
+                    name,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    mode,
+                    dir_fd=fd,
+                )
+                try:
+                    if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                        raise SafePathError("not a regular file")
+                    os.fchmod(file_fd, mode)
+                    view = memoryview(data)
+                    while view:
+                        view = view[os.write(file_fd, view) :]
+                finally:
+                    os.close(file_fd)
+        except OSError as exc:
+            raise SafePathError(exc.strerror or str(exc)) from None
+        return len(data)
+
     # -- reads ------------------------------------------------------------
 
     def read_bytes(self, rel: str, *, max_bytes: int = MAX_FILE_BYTES) -> bytes:

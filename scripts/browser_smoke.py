@@ -24,8 +24,10 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from freeagent.browser import BrowserBlocked, BrowserSession  # noqa: E402
+from freeagent.browser import BrowserBlocked, BrowserSession, BrowserTools  # noqa: E402
 from freeagent.cloud.service import CloudService, CloudServiceConfig  # noqa: E402
+from freeagent.safefs import SafeRoot  # noqa: E402
+from freeagent.server.security import safe_join  # noqa: E402
 
 BLOCKED = (
     "http://127.0.0.1:8765/",
@@ -75,6 +77,7 @@ def main() -> int:
         check("follow", lambda: _follow(session))
         check("tabs", lambda: _tabs(session))
         check("state", lambda: _state(session, computer))
+        check("download", lambda: _download(session, computer, workspace))
         check("blocked", lambda: _blocked(session))
         check("secrets", lambda: _secrets(session, computer))
     finally:
@@ -164,6 +167,53 @@ def _state(session: BrowserSession, computer: Any) -> dict[str, Any]:
     text = session.call("read", max_chars=2000)["text"]
     assert "smoke" in text, text[:300]
     return {"cookies": saved["cookies"], "origins": saved["origins"], "restored": True}
+
+
+def _download(session: BrowserSession, computer: Any, workspace: Path) -> dict[str, Any]:
+    project = Path(workspace) / "project"
+    tools = BrowserTools(session, project)
+    reply = tools.dispatch(
+        "browser_download", {"url": "https://example.com/", "filename": "example.html"}
+    )
+    assert not reply.startswith(("ERROR", "BLOCKED")), reply
+    meta = json.loads(reply)
+    assert meta["size"] > 0, meta
+    assert meta["content_type"].startswith("text/html"), meta
+    assert meta["downloaded_at"].endswith("Z"), meta
+
+    # The file API resolves and reads it exactly like this.
+    target = safe_join(project, meta["path"], must_exist=True)
+    with SafeRoot(project) as files:
+        body = files.read_bytes(meta["path"])
+        listing = [entry.path for entry in files.list_dir("downloads")]
+    assert b"Example Domain" in body, body[:200]
+    assert meta["filename"] in listing, listing
+
+    refused = tools.dispatch("browser_download", {"url": "http://169.254.169.254/latest/meta-data/"})
+    assert refused.startswith("BLOCKED"), refused
+
+    # Redirects are followed one hop at a time, so the policy sees each target.
+    redirect = tools.dispatch(
+        "browser_download",
+        {"url": "https://httpbin.org/redirect/2", "filename": "redirected.json"},
+    )
+    assert not redirect.startswith(("ERROR", "BLOCKED")), redirect
+    followed = json.loads(redirect)
+    assert len(followed["redirects"]) >= 2, followed
+    assert followed["content_type"].startswith("application/json"), followed
+    leftover = computer.exec("ls -A /home/user/.freeagent-browser/downloads", timeout_seconds=30)
+    assert not (leftover.stdout or "").strip(), leftover.stdout
+
+    return {
+        "path": meta["path"],
+        "size": meta["size"],
+        "content_type": meta["content_type"],
+        "url": meta["url"],
+        "visible_through_file_api": target.is_file(),
+        "ssrf_blocked": True,
+        "redirect_hops": followed["redirects"],
+        "sandbox_copy_removed": True,
+    }
 
 
 def _blocked(session: BrowserSession) -> dict[str, Any]:

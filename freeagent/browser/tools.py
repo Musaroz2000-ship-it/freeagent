@@ -12,17 +12,24 @@ by ``browser_fill`` are never stored anywhere.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
 from pathlib import Path
 from typing import Any
 
+from ..safefs import FILE, MISSING, SafePathError, SafeRoot, safe_parts
+from .daemon import clean_name
 from .policy import BrowserBlocked
-from .session import BrowserError, BrowserSession, BrowserUnavailable
+from .session import MAX_DOWNLOAD_BYTES, BrowserError, BrowserSession, BrowserUnavailable
 
 MAX_TOOL_OUTPUT = 12_000
 MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024
+DEFAULT_DOWNLOAD_DIR = "downloads"
+DOWNLOAD_LEDGER = "downloads.json"
+DOWNLOAD_LEDGER_LIMIT = 100
+MAX_FILENAME = 120
 BROWSER_TOOLS = (
     "browser_open",
     "browser_read",
@@ -30,10 +37,33 @@ BROWSER_TOOLS = (
     "browser_follow",
     "browser_click",
     "browser_fill",
+    "browser_download",
     "browser_tabs",
     "browser_state",
     "browser_close",
 )
+
+
+def sanitize_filename(name: str, *, fallback: str = "download") -> str:
+    """A single, harmless file name: no directories, no control characters."""
+    return clean_name(name, fallback=fallback)[:MAX_FILENAME]
+
+
+def safe_download_dir(value: str | None) -> str:
+    """Normalise a workspace-relative download directory or raise."""
+    text = (DEFAULT_DOWNLOAD_DIR if value is None else value).strip()
+    if text in ("", "."):
+        return ""
+    if text.startswith(("/", "~", "\\")) or (len(text) > 1 and text[1] == ":"):
+        raise SafePathError("download directory must be relative to the project")
+    parts = safe_parts(text.rstrip("/"))
+    if any(part.startswith(".") for part in parts):
+        raise SafePathError("downloads cannot go into hidden directories")
+    return "/".join(parts)
+
+
+def _utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def _truncate(text: str, limit: int = MAX_TOOL_OUTPUT) -> str:
@@ -163,6 +193,45 @@ class BrowserTools:
             {
                 "type": "function",
                 "function": {
+                    "name": "browser_download",
+                    "description": (
+                        "Download a file into the project workspace from a public URL or by "
+                        "clicking a link that starts a download. The file is saved inside the "
+                        "project (default directory downloads/), never executed or opened, and "
+                        "the result reports name, MIME type, size, source URL and time."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "url": {"type": "string", "description": "Public http(s) URL to download"},
+                            "selector": {
+                                "type": "string",
+                                "description": "CSS selector of a link or button that starts a download",
+                            },
+                            "text": {
+                                "type": "string",
+                                "description": "Visible text of a link that starts a download",
+                            },
+                            "dest": {
+                                "type": "string",
+                                "description": "Workspace-relative directory, default downloads",
+                            },
+                            "filename": {"type": "string", "description": "Override the saved file name"},
+                            "max_bytes": {
+                                "type": "integer",
+                                "description": "Size limit in bytes, default and maximum 5 MiB",
+                            },
+                            "timeout": {
+                                "type": "integer",
+                                "description": "Seconds to wait for the download, default 60",
+                            },
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "browser_tabs",
                     "description": "List, open, switch or close browser tabs.",
                     "parameters": {
@@ -262,6 +331,92 @@ class BrowserTools:
 
     def _tool_browser_fill(self, selector: str, value: str, submit: bool = False) -> str:
         return _json(self.session.call("fill", selector=selector, value=value, submit=bool(submit)))
+
+    def _tool_browser_download(
+        self,
+        url: str | None = None,
+        selector: str | None = None,
+        text: str | None = None,
+        dest: str | None = DEFAULT_DOWNLOAD_DIR,
+        filename: str | None = None,
+        max_bytes: int = MAX_DOWNLOAD_BYTES,
+        timeout: int = 60,
+    ) -> str:
+        if not url and not selector and not text:
+            return "ERROR: give a url, or a selector/text of a link to click"
+        try:
+            relative_dir = safe_download_dir(dest)
+        except SafePathError as exc:
+            return f"ERROR: unsafe download directory: {exc}"
+        limit = max(1024, min(int(max_bytes), MAX_DOWNLOAD_BYTES))
+        result = self.session.download(
+            url=url, selector=selector, text=text, timeout=float(timeout), max_bytes=limit
+        )
+        data = result["data"]
+        if len(data) > limit:
+            raise BrowserError("too_large", f"{len(data)} bytes, limit {limit}")
+        name = sanitize_filename(filename or result.get("filename") or "download")
+        root = SafeRoot(self.workspace_root)
+        try:
+            with root:
+                if relative_dir:
+                    root.mkdir(relative_dir)
+                relative = self._unique_name(root, relative_dir, name)
+                root.write_bytes(relative, data, mode=0o644)
+        except SafePathError as exc:
+            raise BrowserError("unsafe_path", str(exc)) from None
+        meta = {
+            "ok": True,
+            "path": relative,
+            "filename": relative.rsplit("/", 1)[-1],
+            "size": len(data),
+            "content_type": result.get("content_type") or "application/octet-stream",
+            "url": result.get("url"),
+            "requested_url": result.get("requested_url"),
+            "redirects": result.get("redirects") or [],
+            "sha256": result.get("sha256") or hashlib.sha256(data).hexdigest(),
+            "downloaded_at": _utc_now(),
+            "executed": False,
+        }
+        self._record_download(meta)
+        return _json(meta)
+
+    @staticmethod
+    def _unique_name(root: SafeRoot, relative_dir: str, name: str) -> str:
+        stem, dot, extension = name.rpartition(".")
+        if not dot:
+            stem, extension = name, ""
+        for index in range(100):
+            if index == 0:
+                candidate = name
+            else:
+                candidate = f"{stem}-{index}.{extension}" if extension else f"{stem}-{index}"
+            relative = f"{relative_dir}/{candidate}" if relative_dir else candidate
+            if root.kind(relative) == MISSING:
+                return relative
+        raise BrowserError("collision", "too many files with the same name")
+
+    def _record_download(self, meta: dict[str, Any]) -> None:
+        """Keep the last downloads in a private ledger; never the file contents."""
+        relative = f".freeagent/browser/{DOWNLOAD_LEDGER}"
+        try:
+            with SafeRoot(self.workspace_root) as root:
+                entries: Any = []
+                if root.kind(relative) == FILE:
+                    entries = json.loads(root.read_bytes(relative).decode("utf-8"))
+                if not isinstance(entries, list):
+                    entries = []
+                entries.append(meta)
+                del entries[:-DOWNLOAD_LEDGER_LIMIT]
+                root.mkdir(".freeagent/browser")
+                root.write_bytes(
+                    relative,
+                    json.dumps(entries, indent=2, ensure_ascii=False).encode("utf-8"),
+                    mode=0o600,
+                )
+        except (SafePathError, OSError, ValueError, json.JSONDecodeError):
+            # The ledger is a convenience; a failure must not lose the download.
+            pass
 
     def _tool_browser_tabs(self, op: str = "list", index: int | None = None) -> str:
         return _json(self.session.call("tabs", op=str(op), index=index))

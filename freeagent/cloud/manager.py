@@ -359,6 +359,17 @@ class CloudComputer:
         self.budget.note_running(str(sandbox.get("id")))
         return raw.decode("utf-8", errors="replace")
 
+    def read_bytes(self, path: str, *, max_bytes: int = 8 * 1024 * 1024) -> bytes:
+        """Read any file under the sandbox home as bytes (``read_file`` is text-only)."""
+        sandbox = self.ensure_running()
+        self.budget.check(starting=False)
+        remote = safe_remote_path(path)
+        raw = self.backend.read_file(str(sandbox.get("id")), remote)
+        self.budget.note_running(str(sandbox.get("id")))
+        if len(raw) > max_bytes:
+            raise ValueError(f"{remote} is larger than {max_bytes} bytes")
+        return raw
+
     def list_files(self, path: str = ".", *, recursive: bool = False) -> list[dict[str, Any]]:
         sandbox = self.ensure_running()
         remote = safe_remote_path(path, root=self.config.app_dir)

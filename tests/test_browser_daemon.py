@@ -15,8 +15,15 @@ from typing import Any
 
 import pytest
 
-from freeagent.browser.daemon import BrowserService, client_call, make_server
-from freeagent.browser.policy import UrlPolicy
+from freeagent.browser.daemon import (
+    BrowserService,
+    PlaywrightDriver,
+    clean_name,
+    client_call,
+    download_filename,
+    make_server,
+)
+from freeagent.browser.policy import BrowserBlocked, UrlPolicy
 
 
 class FakeDriver:
@@ -58,6 +65,10 @@ class FakeDriver:
     def close(self) -> dict[str, Any]:
         self.calls.append(("close", None))
         return {"ok": True, "closed": True}
+
+    def download(self, *, url=None, selector=None, text=None, timeout_ms=20000, max_bytes=0):
+        self.calls.append(("download", (url, selector, text, max_bytes)))
+        return {"ok": True, "path": "/home/user/.freeagent-browser/downloads/x/a.txt", "size": 3}
 
 
 @pytest.fixture()
@@ -196,3 +207,191 @@ def test_client_call_round_trips(server) -> None:
     reply = client_call(port, {"action": "open", "url": "https://example.com/"}, timeout=5)
     assert reply["ok"] is True
     assert reply["url"] == "https://example.com/"
+
+
+# -- download: the driver fetches one hop at a time -----------------------
+
+
+class FakeResponse:
+    def __init__(self, status: int, headers: dict[str, str] | None = None, body: bytes = b"", url: str = ""):
+        self.status = status
+        self.headers = headers or {}
+        self.url = url
+        self._body = body
+        self.disposed = False
+
+    def body(self) -> bytes:
+        return self._body
+
+    def dispose(self) -> None:
+        self.disposed = True
+
+
+class FakeRequest:
+    """Stands in for ``APIRequestContext``; records every URL it is asked for."""
+
+    def __init__(self, routes: dict[str, FakeResponse]) -> None:
+        self.routes = routes
+        self.seen: list[tuple[str, dict[str, Any]]] = []
+
+    def get(self, url: str, **kwargs: Any) -> FakeResponse:
+        self.seen.append((url, kwargs))
+        try:
+            return self.routes[url]
+        except KeyError:  # a test asked for something it did not plan
+            raise AssertionError(f"unexpected request to {url}") from None
+
+
+def _driver(tmp_path, routes: dict[str, FakeResponse]) -> tuple[PlaywrightDriver, FakeRequest]:
+    policy = UrlPolicy(
+        resolver=lambda host: {
+            "example.com": ["93.184.216.34"],
+            "internal.example": ["10.1.2.3"],
+        }.get(host, [])
+    )
+    driver = PlaywrightDriver(tmp_path / "state.json", policy=policy)
+    request = FakeRequest(routes)
+    driver._context = type("Context", (), {"request": request})()
+    return driver, request
+
+
+def test_download_saves_the_file_and_reports_metadata(tmp_path) -> None:
+    routes = {
+        "https://example.com/a": FakeResponse(
+            302, {"location": "/b"}, url="https://example.com/a"
+        ),
+        "https://example.com/b": FakeResponse(
+            200,
+            {
+                "content-type": "text/plain; charset=utf-8",
+                "content-disposition": 'attachment; filename="report.txt"',
+            },
+            body=b"hello",
+            url="https://example.com/b",
+        ),
+    }
+    driver, request = _driver(tmp_path, routes)
+
+    result = driver.download(url="https://example.com/a")
+
+    assert result["filename"] == "report.txt"
+    assert result["size"] == 5
+    assert result["content_type"] == "text/plain"
+    assert result["url"] == "https://example.com/b"
+    assert result["requested_url"] == "https://example.com/a"
+    assert result["redirects"] == ["https://example.com/a"]
+    assert (tmp_path / "downloads" / result["path"].split("/downloads/")[1]).read_bytes() == b"hello"
+    assert [url for url, _ in request.seen] == ["https://example.com/a", "https://example.com/b"]
+    assert all(kwargs["max_redirects"] == 0 for _, kwargs in request.seen)
+
+
+def test_download_never_follows_a_redirect_to_metadata(tmp_path) -> None:
+    routes = {
+        "https://example.com/go": FakeResponse(
+            302, {"location": "http://169.254.169.254/latest/meta-data/"}, url="https://example.com/go"
+        )
+    }
+    driver, request = _driver(tmp_path, routes)
+
+    with pytest.raises(BrowserBlocked):
+        driver.download(url="https://example.com/go")
+
+    assert [url for url, _ in request.seen] == ["https://example.com/go"]
+    assert not (tmp_path / "downloads").exists() or not any((tmp_path / "downloads").iterdir())
+
+
+def test_download_never_follows_a_redirect_to_a_private_host(tmp_path) -> None:
+    routes = {
+        "https://example.com/go": FakeResponse(
+            302, {"location": "http://internal.example/admin"}, url="https://example.com/go"
+        )
+    }
+    driver, request = _driver(tmp_path, routes)
+
+    with pytest.raises(BrowserBlocked):
+        driver.download(url="https://example.com/go")
+
+    assert [url for url, _ in request.seen] == ["https://example.com/go"]
+
+
+def test_download_stops_after_too_many_redirects(tmp_path) -> None:
+    routes = {}
+    for index in range(8):
+        routes[f"https://example.com/{index}"] = FakeResponse(
+            302, {"location": f"/{index + 1}"}, url=f"https://example.com/{index}"
+        )
+    driver, request = _driver(tmp_path, routes)
+
+    with pytest.raises(Exception) as caught:
+        driver.download(url="https://example.com/0")
+
+    assert getattr(caught.value, "code", "") == "too_many_redirects"
+    assert len(request.seen) == 6
+
+
+def test_download_rejects_an_oversized_content_length(tmp_path) -> None:
+    routes = {
+        "https://example.com/big": FakeResponse(
+            200, {"content-length": "10000000"}, body=b"x", url="https://example.com/big"
+        )
+    }
+    driver, _ = _driver(tmp_path, routes)
+
+    with pytest.raises(Exception) as caught:
+        driver.download(url="https://example.com/big", max_bytes=1024)
+
+    assert getattr(caught.value, "code", "") == "too_large"
+
+
+def test_download_rejects_a_body_larger_than_the_limit(tmp_path) -> None:
+    routes = {
+        "https://example.com/big": FakeResponse(200, {}, body=b"x" * 2048, url="https://example.com/big")
+    }
+    driver, _ = _driver(tmp_path, routes)
+
+    with pytest.raises(Exception) as caught:
+        driver.download(url="https://example.com/big", max_bytes=1024)
+
+    assert getattr(caught.value, "code", "") == "too_large"
+    assert not list((tmp_path / "downloads").rglob("*.txt")) if (tmp_path / "downloads").exists() else True
+
+
+def test_download_reports_http_errors(tmp_path) -> None:
+    routes = {"https://example.com/missing": FakeResponse(404, {}, url="https://example.com/missing")}
+    driver, _ = _driver(tmp_path, routes)
+
+    with pytest.raises(Exception) as caught:
+        driver.download(url="https://example.com/missing")
+
+    assert getattr(caught.value, "code", "") == "http_status"
+
+
+def test_download_filenames_are_sanitised() -> None:
+    assert download_filename({"content-disposition": 'attachment; filename="../../etc/passwd"'}, "https://x/") == "passwd"
+    assert download_filename({"content-disposition": "attachment; filename*=UTF-8''%D0%BE%D1%82%D1%87%D1%91%D1%82.txt"}, "https://x/") == "отчёт.txt"
+    assert download_filename({}, "https://example.com/files/data.csv?token=1") == "data.csv"
+    assert download_filename({}, "https://example.com/") == "download"
+    assert clean_name("..") == "download"
+    assert clean_name("a/b/../c.txt") == "c.txt"
+
+
+def test_service_download_checks_the_url_before_the_driver(service: BrowserService) -> None:
+    reply = service.handle({"action": "download", "url": "http://169.254.169.254/latest/meta-data/"})
+
+    assert reply["ok"] is False
+    assert reply["error"] == "blocked"
+    assert service.driver.calls == []
+
+
+def test_service_download_requires_a_target(service: BrowserService) -> None:
+    reply = service.handle({"action": "download"})
+    assert reply["ok"] is False
+    assert reply["error"] == "bad_request"
+
+
+def test_service_download_passes_the_request_through(service: BrowserService) -> None:
+    reply = service.handle(
+        {"action": "download", "url": "https://example.com/a.txt", "max_bytes": 2048, "timeout_ms": 5000}
+    )
+    assert reply["ok"] is True
+    assert service.driver.calls == [("download", ("https://example.com/a.txt", None, None, 2048))]

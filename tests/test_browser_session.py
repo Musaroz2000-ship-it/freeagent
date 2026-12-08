@@ -51,6 +51,10 @@ class FakeComputer:
             self.files.pop(match.group(1), None)
             self.pending.pop(match.group(1), None)
             return ("", 0, "")
+        if match := re.match(r"rm -rf (\S+)$", command):
+            for path in [p for p in self.files if p.startswith(match.group(1))]:
+                del self.files[path]
+            return ("", 0, "")
         if match := re.match(r"printf '%s' (\S+) >> (\S+)$", command):
             self.pending[match.group(2)] = self.pending.get(match.group(2), b"") + match.group(1).encode()
             return ("", 0, "")
@@ -82,8 +86,28 @@ class FakeComputer:
             return ("Traceback: boom\n", 0, "")
         raise AssertionError(f"unexpected command: {command[:120]}")
 
+    def read_bytes(self, path: str, *, max_bytes: int = 8 * 1024 * 1024) -> bytes:
+        data = self.files.get(path)
+        if data is None:
+            raise FileNotFoundError(path)
+        if len(data) > max_bytes:
+            raise ValueError(f"{path} is larger than {max_bytes} bytes")
+        return data
+
     def _reply(self, request: dict) -> dict:
         action = request.get("action")
+        if action == "download":
+            return {
+                "ok": True,
+                "path": f"{DIR}/downloads/tok/report.pdf",
+                "filename": "report.pdf",
+                "size": 5,
+                "content_type": "application/pdf",
+                "url": "https://example.com/report.pdf",
+                "requested_url": request.get("url"),
+                "redirects": [],
+                "sha256": "0" * 64,
+            }
         if action == "health":
             return {"ok": True, "running": True, "tabs": 1, "current": 0} if self.daemon_ready else {"ok": False}
         if action == "open":
@@ -186,3 +210,102 @@ def test_screenshot_bytes_are_fetched(session: BrowserSession, computer: FakeCom
 def test_stop_never_raises_when_the_daemon_is_gone(session: BrowserSession, computer: FakeComputer) -> None:
     computer.daemon_ready = False
     session.stop()  # must not raise even though nothing answers
+
+
+def test_download_pulls_bytes_and_removes_the_sandbox_copy(
+    session: BrowserSession, computer: FakeComputer
+) -> None:
+    computer.files[f"{DIR}/downloads/tok/report.pdf"] = b"%PDF-"
+
+    result = session.download(url="https://example.com/report.pdf")
+
+    assert result["data"] == b"%PDF-"
+    assert result["filename"] == "report.pdf"
+    assert result["content_type"] == "application/pdf"
+    assert computer.requests[-1] == {
+        "action": "download",
+        "url": "https://example.com/report.pdf",
+        "selector": None,
+        "text": None,
+        "timeout_ms": 60_000,
+        "max_bytes": 5 * 1024 * 1024,
+    }
+    assert any(command.startswith("rm -rf ") for command in computer.commands)
+    assert f"{DIR}/downloads/tok/report.pdf" not in computer.files
+
+
+def test_download_refuses_a_blocked_url_before_touching_the_sandbox(
+    session: BrowserSession, computer: FakeComputer
+) -> None:
+    with pytest.raises(BrowserBlocked):
+        session.download(url="http://169.254.169.254/latest/meta-data/")
+
+    assert computer.commands == []
+    assert computer.requests == []
+
+
+def test_download_needs_a_target(session: BrowserSession) -> None:
+    with pytest.raises(BrowserError) as caught:
+        session.download()
+    assert caught.value.code == "bad_request"
+
+
+def test_download_rejects_an_oversized_file(session: BrowserSession, computer: FakeComputer) -> None:
+    computer.files[f"{DIR}/downloads/tok/report.pdf"] = b"x" * 4096
+
+    with pytest.raises(BrowserError) as caught:
+        session.download(url="https://example.com/report.pdf", max_bytes=2048)
+
+    assert caught.value.code == "too_large"
+
+
+def test_download_limits_concurrency(session: BrowserSession) -> None:
+    session._download_slots.acquire()
+    session._download_slots.acquire()
+    try:
+        with pytest.raises(BrowserError) as caught:
+            session.download(url="https://example.com/report.pdf")
+        assert caught.value.code == "busy"
+    finally:
+        session._download_slots.release()
+        session._download_slots.release()
+
+
+def test_download_reports_daemon_failures(session: BrowserSession, computer: FakeComputer) -> None:
+    def broken(request: dict) -> dict:
+        if request.get("action") == "health":
+            return {"ok": True, "running": True, "tabs": 1, "current": 0}
+        return {"ok": False, "error": "http_status", "message": "404 from https://example.com/x"}
+
+    computer._reply = broken  # type: ignore[method-assign]
+
+    with pytest.raises(BrowserError) as caught:
+        session.download(url="https://example.com/x")
+
+    assert caught.value.code == "http_status"
+    assert "404" in caught.value.message
+
+
+def test_download_clamps_the_timeout(session: BrowserSession, computer: FakeComputer) -> None:
+    computer.files[f"{DIR}/downloads/tok/report.pdf"] = b"%PDF-"
+
+    session.download(url="https://example.com/report.pdf", timeout=10**6)
+
+    assert computer.requests[-1]["timeout_ms"] == 120_000
+
+
+def test_download_refuses_a_path_outside_the_download_directory(
+    session: BrowserSession, computer: FakeComputer
+) -> None:
+    def escaped(request: dict) -> dict:
+        if request.get("action") == "health":
+            return {"ok": True, "running": True, "tabs": 1, "current": 0}
+        return {"ok": True, "path": "/home/user/.ssh/id_rsa", "size": 1}
+
+    computer._reply = escaped  # type: ignore[method-assign]
+
+    with pytest.raises(BrowserError) as caught:
+        session.download(url="https://example.com/x")
+
+    assert caught.value.code == "download_failed"
+    assert computer.files == {}
