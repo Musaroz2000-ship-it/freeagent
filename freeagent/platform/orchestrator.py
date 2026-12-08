@@ -27,10 +27,27 @@ from .workspace import ProjectWorkspace
 
 
 def default_client_factory(model: str) -> Any:
-    """Build the adapter that owns ``model`` (OpenRouter, Gemini, Groq, ...)."""
+    """Build the adapter that owns ``model`` (OpenAI, OpenRouter, Gemini, ...).
+
+    ``FREEAGENT_MAX_TOKENS`` raises the output budget for agents that write
+    whole files in one tool call; ``FREEAGENT_REQUEST_TIMEOUT`` shortens the
+    per-attempt wait so a slow free model fails over sooner.
+    """
+    import os
+
     from ..ai.providers import build_client
 
-    return build_client(model)
+    kwargs: dict[str, Any] = {}
+    tokens = os.getenv("FREEAGENT_MAX_TOKENS", "").strip()
+    if tokens.isdigit() and int(tokens) > 0:
+        kwargs["max_tokens"] = int(tokens)
+    timeout = os.getenv("FREEAGENT_REQUEST_TIMEOUT", "").strip()
+    try:
+        if timeout:
+            kwargs["timeout"] = float(timeout)
+    except ValueError:
+        pass
+    return build_client(model, **kwargs)
 
 
 class Orchestrator:
@@ -195,6 +212,7 @@ class Orchestrator:
             duration_s=time.monotonic() - started,
             state_path=str(self.state.path),
             memory_path=str(self.memory.path),
+            halted=outcome.halted_reason,
         )
 
         self.state.save(
@@ -205,6 +223,7 @@ class Orchestrator:
                 "results": results,
                 "requests": self.resources.requests,
                 "cost_usd": self.resources.cost_usd,
+                "halted": outcome.halted_reason,
             }
         )
         self._emit(

@@ -40,10 +40,24 @@ STATUS_STOPPED = "stopped"
 STATUS_INTERRUPTED = "interrupted"
 
 
+HALTED_HINTS = {
+    "request": "the request budget for this run is spent; raise the limit or resume the run later",
+    "time": "the time limit for this run is spent; raise the limit or resume the run later",
+    "cost": "the cost limit for this run is spent; raise the limit or resume the run later",
+    "cancel": "the run was stopped by the user",
+}
+
+
 def failure_reason(report: dict[str, Any] | None) -> str:
     """Explain a failed run even when the orchestrator did not raise."""
     if not report:
         return "the run ended without a report"
+    halted = str(report.get("halted") or "")
+    if halted:
+        for key, hint in HALTED_HINTS.items():
+            if key in halted.lower():
+                return f"{hint} ({halted})"[:900]
+        return f"the run stopped early: {halted}"[:900]
     failed = [task for task in report.get("tasks", []) if task.get("status") in ("failed", "blocked")]
     detail = ""
     for result in report.get("results", []):
@@ -318,14 +332,17 @@ class RunManager:
         report: dict[str, Any] | None = None
         status = STATUS_FAILED
         try:
+            self.db.execute(
+                "UPDATE runs SET status = ?, started_at = ? WHERE id = ? AND status = ?",
+                (STATUS_RUNNING, self.db.now(), job.run_id, STATUS_QUEUED),
+            )
+            job.emit({"kind": "run_status", "status": STATUS_RUNNING})
             orchestrator = self._build_orchestrator(job, emit)
             result = asyncio.run(orchestrator.execute(job.goal, resume=resume))
             report = result.to_dict()
             status = STATUS_DONE if result.ok else STATUS_FAILED
             if not result.ok and halted.get("reason") == "cancelled by user":
                 status = STATUS_STOPPED
-            elif not result.ok and halted.get("reason"):
-                error = str(halted["reason"])
             elif not result.ok:
                 error = failure_reason(report)
         except RunCancelled:

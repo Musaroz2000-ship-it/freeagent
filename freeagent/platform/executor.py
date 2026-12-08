@@ -218,7 +218,11 @@ class TaskExecutionEngine:
                     )
                     self._record("verification_failed", task=task, agent=spec.name, report=report.to_dict())
 
-            if not result.ok and result.error == "max_steps" and self.verifier is not None:
+            if (
+                not result.ok
+                and result.error in {"max_steps", "repeated_tool_call"}
+                and self.verifier is not None
+            ):
                 report = await self.verifier.verify(task, result)
                 if report.ok:
                     result.ok = True

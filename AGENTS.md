@@ -318,6 +318,22 @@ python scripts/documents_smoke.py # live PDF/DOCX/XLSX/CSV/TXT check in an E2B s
 - Deployment: `Dockerfile` (node build stage + python runtime) and
   `render.yaml` (free Docker web service). The app honours `PORT`.
 
+## Robustness of the agent loop (small free models)
+- A repeated identical tool call gets `MAX_NUDGES` (2) corrective tool messages
+  before the task fails with `repeated_tool_call`; the nudge text is written to
+  the transcript so the reason is visible. Never lower it to 0: models loop.
+- `ResourceExhausted` must propagate out of `AgentRuntime.run` (like
+  `RunCancelled`); the executor turns it into a blocked task plus
+  `halted_reason`. Swallowing it made a spent budget look like a model failure
+  and burned more attempts.
+- `RunReport.halted` carries that reason; `failure_reason()` in `jobs.py`
+  translates it ("request budget ... raise the limit or resume the run later").
+- `Workspace.dispatch` validates required arguments against the local schemas
+  before calling, so `write_file` without `content` returns an actionable hint
+  instead of a Python `TypeError`. Remote tools validate themselves.
+- `FREEAGENT_MAX_TOKENS` (default 4096) and `FREEAGENT_REQUEST_TIMEOUT` are read
+  by `default_client_factory`; a 2048 output cap truncates file writes.
+
 ## Web platform gotchas
 - `GET /api/models` lists only routable (OpenRouter) models; `?all=1` adds every
   provider with a `routable` flag, and the response carries per-provider
@@ -331,6 +347,9 @@ python scripts/documents_smoke.py # live PDF/DOCX/XLSX/CSV/TXT check in an E2B s
   streaming a finished run gets the replay and then EOF.
 
 ## Notes
+- Docs: `docs/architecture.md` (layers, task flow, storage, API) and
+  `docs/run.md` (install, env vars, server/bot/CLI, backup, troubleshooting,
+  honest limits). Keep them in sync when a route or a limit changes.
 - No live LLM test is possible without a free provider key or local Ollama;
   verify wiring with a dummy key (`OPENROUTER_API_KEY=dummy`).
 - `freeagent` also exists on PyPI; editable install shadows it, which is fine.

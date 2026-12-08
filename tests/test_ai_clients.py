@@ -142,7 +142,7 @@ def test_adapter_sends_remote_model_and_tools(provider, model, remote, key_env, 
     assert captured["messages"][0]["content"] == "hi"
     assert captured["tools"][0]["function"]["name"] == "f"
     assert captured["temperature"] == 0.2
-    assert captured["max_tokens"] == 2048
+    assert captured["max_tokens"] == 4096
     assert result.prompt_tokens == 7 and result.completion_tokens == 3
 
 

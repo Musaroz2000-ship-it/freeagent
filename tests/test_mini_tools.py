@@ -78,7 +78,9 @@ def test_dispatch_converts_tool_errors(ws):
 
 
 def test_dispatch_rejects_bad_arguments(ws):
-    assert ws.dispatch("write_file", {"path": "x"}).startswith("ERROR: bad arguments")
+    message = ws.dispatch("write_file", {"path": "x"})
+    assert message.startswith("ERROR:")
+    assert "missing required argument(s): content" in message
 
 
 def test_schemas_expose_all_five_tools(ws):

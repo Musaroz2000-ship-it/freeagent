@@ -221,6 +221,20 @@ starts a run, agents write files, sync them to the VM, install dependencies,
 run tests, start a server, and the bot reports the free model and the
 public preview URL.
 
+## Documentation
+
+- [`docs/architecture.md`](docs/architecture.md) — слои, поток задачи, где что
+  хранится, инварианты и API.
+- [`docs/run.md`](docs/run.md) — установка, переменные окружения, запуск
+  сервера/бота/CLI, резервные копии, диагностика и честные ограничения.
+- [`docs/ai-providers.md`](docs/ai-providers.md) — бесплатные провайдеры и
+  платная основная модель по желанию.
+- [`docs/browser.md`](docs/browser.md), [`docs/documents.md`](docs/documents.md),
+  [`docs/deployment.md`](docs/deployment.md),
+  [`docs/hosting-storage.md`](docs/hosting-storage.md),
+  [`docs/e2b-cloud-setup.md`](docs/e2b-cloud-setup.md),
+  [`docs/telegram-taskcloud-setup.md`](docs/telegram-taskcloud-setup.md).
+
 ## Commands
 
 ```bash

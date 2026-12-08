@@ -264,7 +264,10 @@ def test_run_log_is_readable_for_history_replay(server_factory):
     wait_run(client, run_id)
     log = client.get(f"/api/runs/{run_id}/log").json()
     assert len(log) >= 3
-    assert log[0]["kind"] == "plan"
+    assert log[0]["kind"] == "run_status" and log[0]["status"] == "running"
+    kinds = [event["kind"] for event in log]
+    assert "plan" in kinds
+    assert kinds.index("plan") < kinds.index("task_started")
 
 
 def test_quota_exhaustion_surfaces_a_friendly_error(server_factory):
@@ -281,3 +284,34 @@ def test_quota_exhaustion_surfaces_a_friendly_error(server_factory):
     assert run["cost_usd"] == 0
     events = client.get(f"/api/runs/{run['id']}/log").json()
     assert any(event["kind"] == "run_status" and event.get("error") for event in events)
+
+
+def test_a_run_is_marked_running_while_it_works(server_factory):
+    """The API must not report 'queued' for a run that is already executing."""
+    client = server_factory(slow_script)
+    project_id = make_project(client)
+    run_id = start_run(client, project_id)
+
+    seen_running = False
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        run = client.get(f"/api/runs/{run_id}").json()["run"]
+        if run["status"] == "running":
+            assert run["started_at"] is not None
+            seen_running = True
+            break
+        if run["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.02)
+    assert seen_running, "the run never reported 'running'"
+    wait_run(client, run_id)
+
+
+def test_a_spent_budget_halts_the_run_with_an_explanation(server_factory):
+    """Running out of requests must stop cleanly and say why, not look like a model bug."""
+    client = server_factory(plan_script)
+    project_id = make_project(client, max_requests=1, max_steps=4)
+    run = wait_run(client, start_run(client, project_id))
+    assert run["status"] == "failed"
+    assert "request budget" in (run["error"] or "")
+    assert run["report"]["halted"]

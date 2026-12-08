@@ -16,9 +16,11 @@ from ..mini.safety import redact
 from ..mini.tools import Workspace
 from .resources import ResourceManager, attach_attempt_meter
 from .roles import AgentSpec
-from .task import RunCancelled, Task, TaskResult
+from .task import ResourceExhausted, RunCancelled, Task, TaskResult
 
 ClientFactory = Callable[[str], Any]
+
+MAX_NUDGES = 2
 
 SYSTEM_TEMPLATE = """\
 {role_prompt}
@@ -174,6 +176,7 @@ class AgentRuntime:
         cost = 0.0
         files: list[str] = []
         signatures: Counter[str] = Counter()
+        nudges = 0
         max_steps = min(spec.max_steps, self.resources.limits.max_steps_per_task)
 
         try:
@@ -246,6 +249,25 @@ class AgentRuntime:
                     signature = f"{name}:{json.dumps(arguments, sort_keys=True)}"
                     signatures[signature] += 1
                     if signatures[signature] > self.max_repeats:
+                        # Small free models get stuck re-issuing the same call.
+                        # Tell them the result will not change before giving up.
+                        if nudges < MAX_NUDGES:
+                            nudges += 1
+                            nudge = (
+                                f"ERROR: you already called {name} with these exact "
+                                f"arguments {signatures[signature] - 1} time(s); the output "
+                                "will not change. Do something different now: write or edit "
+                                "the file you owe, run the check, or answer with a final "
+                                "message that has no tool calls."
+                            )
+                            messages.append(
+                                {"role": "tool", "tool_call_id": call.get("id", ""), "content": nudge}
+                            )
+                            self._write(
+                                transcript,
+                                {"step": step, "nudge": name, "message": nudge, "arguments": arguments},
+                            )
+                            continue
                         return TaskResult(
                             task_id=task.id,
                             agent=spec.name,
@@ -273,7 +295,9 @@ class AgentRuntime:
                 duration_s=self._clock() - started,
                 error="max_steps",
             )
-        except RunCancelled:
+        except (RunCancelled, ResourceExhausted):
+            # Budget and cancellation must reach the executor: it halts the run
+            # instead of burning another model on a task that cannot finish.
             raise
         except Exception as exc:
             return TaskResult(

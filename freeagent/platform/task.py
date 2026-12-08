@@ -165,6 +165,7 @@ class RunReport:
     duration_s: float
     state_path: str | None = None
     memory_path: str | None = None
+    halted: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -177,4 +178,5 @@ class RunReport:
             "duration_s": round(self.duration_s, 3),
             "state_path": self.state_path,
             "memory_path": self.memory_path,
+            "halted": self.halted,
         }

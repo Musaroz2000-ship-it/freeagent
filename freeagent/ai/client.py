@@ -161,7 +161,7 @@ class OpenAICompatClient(ChatClient):
         timeout: float = 180.0,
         max_retries: int = 2,
         temperature: float = 0.2,
-        max_tokens: int = 2048,
+        max_tokens: int = 4096,
         transport: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,

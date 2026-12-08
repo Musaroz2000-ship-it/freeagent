@@ -20,6 +20,15 @@ MAX_OUTPUT_CHARS = 8000
 DENIED_COMMANDS = ("sudo ", "rm -rf /", "mkfs", "shutdown", "reboot", "dd if=", ":(){", "chmod -R 777 /")
 
 
+_ARGUMENT_HINTS = {
+    "write_file": (
+        "Call write_file again with both 'path' and 'content': 'content' must be the "
+        "full file text, not a description of it."
+    ),
+    "edit_file": "Pass 'path', the exact 'old' text and the 'new' text to put in its place.",
+}
+
+
 class ToolError(RuntimeError):
     """A tool call that cannot be honoured."""
 
@@ -63,6 +72,7 @@ class Workspace:
         self.documents = documents
         self.isolation = isolation
         self.network = network
+        self._required: dict[str, list[str]] | None = None
 
     def resolve(self, path: str) -> Path:
         target = (self.root / str(path)).resolve()
@@ -238,9 +248,25 @@ class Workspace:
                 | (self.documents.names() if self.documents is not None else set())
             )
             return f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(available))}"
+        missing = [key for key in self._required_arguments(name) if key not in arguments]
+        if missing:
+            return f"ERROR: {name} is missing required argument(s): {', '.join(missing)}. " + _ARGUMENT_HINTS.get(
+                name, "Call the tool again with every required argument filled in."
+            )
         try:
             return getattr(self, name)(**arguments)
         except ToolError as exc:
             return f"ERROR: {exc}"
         except TypeError as exc:
             return f"ERROR: bad arguments for {name}: {exc}"
+
+    def _required_arguments(self, name: str) -> list[str]:
+        """Required fields of the five local tools; remote tools validate themselves."""
+        if self._required is None:
+            self._required = {
+                schema["function"]["name"]: list(
+                    (schema["function"].get("parameters") or {}).get("required") or []
+                )
+                for schema in self._local_schemas()
+            }
+        return self._required.get(name, [])
