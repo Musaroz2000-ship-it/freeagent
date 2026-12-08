@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({executablePath:'/usr/bin/chromium',headless:'new',args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page = await browser.newPage();
+page.on('console', m=>console.log('CONSOLE', m.type(), m.text()));
+page.on('pageerror', e=>console.log('PAGEERROR', e.message));
+page.on('requestfailed', r=>console.log('REQFAIL', r.url(), r.failure()?.errorText));
+page.on('response', r=>{ if(r.status()>=400) console.log('HTTP', r.status(), r.url()); });
+await page.goto(process.argv[2], {waitUntil:'networkidle2', timeout:90000});
+await new Promise(r=>setTimeout(r,6000));
+console.log(await page.evaluate(()=>({hasGame:!!window.__game, status:document.getElementById('loadstatus')?.textContent, err:document.body.innerText.slice(0,300)})));
+await browser.close();

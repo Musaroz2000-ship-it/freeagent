@@ -2,7 +2,11 @@
 
 An original open-world crime action game that runs entirely in the browser. No downloads, no plugins — open the link and play.
 
-**Play now:** https://work-1-uydoghjrcknpniun.prod-runtime.all-hands.dev/
+**Play now:**
+- https://work-1-uydoghjrcknpniun.prod-runtime.all-hands.dev/
+- https://work-2-uydoghjrcknpniun.prod-runtime.all-hands.dev/
+
+**Source:** https://github.com/Musaroz2000-ship-it/freeagent/tree/neon-city
 
 A neon-soaked city of six districts, drivable traffic, pedestrians with their own routines, a five-star police pursuit system, a three-mission story chapter, a taxi side job, shops, a safehouse, day/night, weather and full save support.
 
@@ -62,6 +66,12 @@ A neon-soaked city of six districts, drivable traffic, pedestrians with their ow
 - Vanilla ES modules — no build step, no bundler, no external services.
 - Procedural everything: city, vehicles, characters, textures, neon signs and audio (WebAudio synthwave soundtrack and sound effects).
 - Static hosting.
+
+## Hosting
+
+The game is a static site. It is served by `serve.sh`, which keeps `python3 -m http.server` alive on ports 12000 and 12001 (the two public runtime URLs above).
+
+GitHub Pages is not enabled because the automation token cannot create repositories or Pages sites (`Resource not accessible by integration`). To publish on Pages manually: open the repository settings, enable Pages for the `neon-city` branch at `/`, and the game will be available at `https://musaroz2000-ship-it.github.io/freeagent/`.
 
 ## Run locally
 
