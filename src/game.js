@@ -64,6 +64,10 @@ export class Game {
 
     this.audio = new AudioSystem(this.store.settings.volume / 100);
     this.input = new Input(this.canvas);
+    this.input.onPause = () => {
+      if (!this.inGame || this.dialogOpen) return;
+      if (this.paused) this.resume(); else this.pause();
+    };
     this.input.sensitivity = this.store.settings.sensitivity / 100;
     this.input.invertY = this.store.settings.invertY;
 
@@ -117,6 +121,14 @@ export class Game {
       this.audio.init();
       this.audio.resume();
     });
+    // Address-bar / orientation changes do not always fire window resize on
+    // mobile browsers, so listen to both viewport sources.
+    const onViewportChange = () => {
+      clearTimeout(this._resizeTimer);
+      this._resizeTimer = setTimeout(() => this.resize(), 60);
+    };
+    addEventListener('orientationchange', onViewportChange);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
     addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
         if (this.inGame) {
@@ -140,11 +152,13 @@ export class Game {
   }
 
   resize() {
-    const w = innerWidth, h = innerHeight;
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    $('mobile-controls').classList.toggle('hidden', !this.input.isTouch || !this.inGame);
+    const touchUI = !!this.input.isTouch;
+    document.body.classList.toggle('touch-ui', touchUI);
+    $('mobile-controls').classList.toggle('hidden', !touchUI || !this.inGame);
   }
 
   // ---------- lifecycle ----------
@@ -167,7 +181,7 @@ export class Game {
     this.inGame = true;
     this.paused = false;
     this.hud.show();
-    $('mobile-controls').classList.toggle('hidden', !this.input.isTouch);
+    this.resize();
     this.player.teleport(this.state.position.x, this.state.position.z, 0);
     this.player.health = this.state.health;
     this.player.armor = this.state.armor;
@@ -187,6 +201,7 @@ export class Game {
     this.setWanted(this.state.wanted || 0);
     this.hud.setMoney(this.state.money);
     this.hud.setHealth(this.player.health, this.player.armor);
+    this.hud.setMedkits(this.state.inventory.medkit || 0);
     this.hud.banner('NEON CITY', isNew ? 'Welcome to the city of neon and bad decisions' : 'Welcome back');
     this.audio.init();
     this.audio.resume();
@@ -200,6 +215,7 @@ export class Game {
     if (!this.inGame || this.paused) return;
     this.paused = true;
     this.input.releaseLock();
+    this.input.resetTouch();
     this.menus.openPause();
   }
 
@@ -220,6 +236,7 @@ export class Game {
     this.hud.mapOpen = false;
     $('mobile-controls').classList.add('hidden');
     this.input.releaseLock();
+    this.input.resetTouch();
     this.audio.stopMusic();
     this.menus.openMainMenu();
     this._renderIdle();
@@ -274,8 +291,9 @@ export class Game {
       this.audio.updateEngine(true, Math.min(1, Math.abs(v.speed) / v.spec.maxSpeed));
       this.hud.setSpeed(Math.abs(v.speed) * 3.6, v.speed < -0.5 ? 'R' : 'D');
       this.hud.setAiming(false);
-      this.hud.setPrompt('<kbd>F</kbd> Exit vehicle');
-      if (this.input.enterExitPressed()) this.exitVehicle();
+      this.hud.setPrompt(this.input.isTouch ? 'Exit vehicle' : '<kbd>F</kbd> Exit vehicle');
+      const touchExit = this.input.isTouch && this.input.interactPressed();
+      if (this.input.enterExitPressed() || touchExit) this.exitVehicle();
       if (v.health <= 0) this.onVehicleDestroyed(v);
     } else {
       this.player.update(dt, this.input, this.camYaw, this);
@@ -283,8 +301,12 @@ export class Game {
       this.hud.setSpeed(null);
       this.hud.setAiming(this.player.aiming && (this.player.weapon === 'pistol' || this.player.weapon === 'smg'));
       this._interactions();
-      if (this.input.enterExitPressed()) this.tryEnterVehicle();
+      const touchEnter = this.input.isTouch && this.input.interactPressed();
+      if (this.input.enterExitPressed() || touchEnter) this.tryEnterVehicle();
     }
+
+    if (this.input.weaponPressed()) this.cycleWeapon();
+    if (this.input.medkitPressed()) this.useMedkit();
 
     this.npcs.update(dt, this.player, this);
     this.missions.update(dt);
@@ -521,6 +543,14 @@ export class Game {
     if (!silent) this.audio.sfx('ui');
   }
 
+  cycleWeapon() {
+    const order = ['fists'];
+    if (this.state.weapons.pistol) order.push('pistol');
+    if (this.state.weapons.smg) order.push('smg');
+    const next = order[(order.indexOf(this.player.weapon) + 1) % order.length] || 'fists';
+    this.selectWeapon(next);
+  }
+
   // ---------- wanted / police ----------
   addWanted(n) { this.setWanted(Math.min(5, (this.state.wanted || 0) + n)); }
 
@@ -734,6 +764,7 @@ export class Game {
     if (!this.state.inventory.medkit) { this.hud.toast('No medkits', 'bad'); return; }
     if (this.player.health >= 100) { this.hud.toast('Health is already full', 'bad'); return; }
     this.state.inventory.medkit--;
+    this.hud.setMedkits(this.state.inventory.medkit);
     this.player.heal(50);
     this.state.health = this.player.health;
     this.hud.setHealth(this.player.health, this.player.armor);
@@ -758,6 +789,7 @@ export class Game {
     this.dialogOpen = true;
     this.hud.showDialog(speaker, this.dialogQueue.shift());
     this.input.releaseLock();
+    this.input.resetTouch();
   }
 
   advanceDialog() {

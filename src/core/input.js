@@ -6,13 +6,18 @@ export class Input {
     this.mouse = { dx: 0, dy: 0, left: false, right: false, leftPressed: false };
     this.wheel = 0;
     this.pointerLocked = false;
-    this.touch = { moveX: 0, moveY: 0, lookX: 0, lookY: 0, sprint: false, attack: false, jumpPressed: false, interactPressed: false };
+    this.touch = {
+      moveX: 0, moveY: 0, lookX: 0, lookY: 0, sprint: false, attack: false,
+      jumpPressed: false, interactPressed: false, weaponPressed: false, medkitPressed: false,
+    };
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.joystickDeadZone = 0.16;
     this.sensitivity = 1;
     this.invertY = false;
     this.enabled = true;
     this._bindKeyboard();
     this._bindMouse();
+    this._bindGestureGuards();
     this._bindTouch();
   }
 
@@ -50,6 +55,22 @@ export class Input {
     });
   }
 
+  _bindGestureGuards() {
+    // Keep the page from scrolling, bouncing or pinch-zooming while playing.
+    // Scrollable panels (menus, shop lists) are left alone so long content works.
+    const allowScroll = (target) => !!(target?.closest?.('.panel, input, select, textarea'));
+    addEventListener('touchmove', (e) => {
+      if (allowScroll(e.target)) return;
+      if (e.cancelable) e.preventDefault();
+    }, { passive: false });
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      addEventListener(type, (e) => e.preventDefault(), { passive: false });
+    }
+    addEventListener('dblclick', (e) => {
+      if (e.cancelable && e.target?.closest?.('#app')) e.preventDefault();
+    }, { passive: false });
+  }
+
   requestLock() {
     if (this.isTouch) return;
     try { this.canvas.requestPointerLock?.(); } catch (_) { /* ignore */ }
@@ -60,46 +81,76 @@ export class Input {
     const joy = document.getElementById('joystick');
     const stick = document.getElementById('joystick-stick');
     const btn = (id) => document.getElementById(id);
-    let joyId = null, joyCenter = { x: 0, y: 0 }, lookId = null, lookLast = { x: 0, y: 0 };
+    if (!joy || !stick) return;
 
-    const setStick = (dx, dy, max = 52) => {
-      const len = Math.hypot(dx, dy) || 1;
-      const cl = Math.min(len, max);
-      const nx = (dx / len) * cl, ny = (dy / len) * cl;
-      stick.style.transform = `translate(calc(-50% + ${nx}px), calc(-50% + ${ny}px))`;
-      this.touch.moveX = nx / max;
-      this.touch.moveY = ny / max;
-    };
+    let joyId = null;
+    let joyCenter = { x: 0, y: 0 };
+    let lookId = null;
+    let lookLast = { x: 0, y: 0 };
+
+    const stickTravel = () => Math.max(16, joy.clientWidth / 2 - stick.clientWidth / 2);
     const resetStick = () => {
       stick.style.transform = 'translate(-50%,-50%)';
-      this.touch.moveX = 0; this.touch.moveY = 0;
+      joy.classList.remove('dragging');
+      this.touch.moveX = 0;
+      this.touch.moveY = 0;
+    };
+    this._resetStick = resetStick;
+
+    const setStick = (dx, dy) => {
+      const max = stickTravel();
+      const len = Math.hypot(dx, dy);
+      const ux = len > 0.0001 ? dx / len : 0;
+      const uy = len > 0.0001 ? dy / len : 0;
+      const travel = Math.min(len, max);
+      stick.style.transform = `translate(calc(-50% + ${ux * travel}px), calc(-50% + ${uy * travel}px))`;
+      joy.classList.add('dragging');
+      const mag = travel / max;
+      if (mag <= this.joystickDeadZone) {
+        this.touch.moveX = 0;
+        this.touch.moveY = 0;
+        return;
+      }
+      // Rescale past the dead zone so the full range is still usable.
+      const scaled = Math.min(1, (mag - this.joystickDeadZone) / (1 - this.joystickDeadZone));
+      this.touch.moveX = ux * scaled;
+      this.touch.moveY = uy * scaled;
     };
 
     joy.addEventListener('touchstart', (e) => {
-      const t = e.changedTouches[0]; joyId = t.identifier;
+      if (joyId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      joyId = t.identifier;
       const r = joy.getBoundingClientRect();
       joyCenter = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       setStick(t.clientX - joyCenter.x, t.clientY - joyCenter.y);
+      navigator.vibrate?.(8);
       e.preventDefault();
     }, { passive: false });
     joy.addEventListener('touchmove', (e) => {
-      for (const t of e.changedTouches) if (t.identifier === joyId) {
-        setStick(t.clientX - joyCenter.x, t.clientY - joyCenter.y);
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyId) setStick(t.clientX - joyCenter.x, t.clientY - joyCenter.y);
       }
       e.preventDefault();
     }, { passive: false });
     const joyEnd = (e) => {
-      for (const t of e.changedTouches) if (t.identifier === joyId) { joyId = null; resetStick(); }
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyId) { joyId = null; resetStick(); }
+      }
     };
     joy.addEventListener('touchend', joyEnd);
     joy.addEventListener('touchcancel', joyEnd);
 
-    // camera look: drag anywhere on the right half that is not a button
+    // Camera look: drag on the right side of the screen, away from any control.
+    const isControl = (el) => !!(el?.closest?.('button, #joystick, #touch-buttons, #dialog, .panel, .screen'));
     addEventListener('touchstart', (e) => {
-      if (!this.isTouch) return;
+      if (!this.isTouch || lookId !== null) return;
       for (const t of e.changedTouches) {
-        if (t.clientX > innerWidth * 0.45 && !t.target.closest('button')) {
-          lookId = t.identifier; lookLast = { x: t.clientX, y: t.clientY };
+        if (t.clientX > innerWidth * 0.45 && !isControl(t.target)) {
+          lookId = t.identifier;
+          lookLast = { x: t.clientX, y: t.clientY };
+          break;
         }
       }
     }, { passive: true });
@@ -119,10 +170,25 @@ export class Input {
     const hold = (id, on, off) => {
       const el = btn(id);
       if (!el) return;
-      el.addEventListener('touchstart', (e) => { on(); e.preventDefault(); }, { passive: false });
-      el.addEventListener('touchend', (e) => { off && off(); e.preventDefault(); }, { passive: false });
-      el.addEventListener('mousedown', (e) => { on(); e.preventDefault(); });
-      el.addEventListener('mouseup', () => off && off());
+      const press = (e) => {
+        if (e.cancelable) e.preventDefault();
+        if (el.classList.contains('pressed')) return;
+        el.classList.add('pressed');
+        navigator.vibrate?.(8);
+        on?.();
+      };
+      const release = () => {
+        if (!el.classList.contains('pressed')) return;
+        el.classList.remove('pressed');
+        off?.();
+      };
+      el.addEventListener('touchstart', press, { passive: false });
+      el.addEventListener('touchend', release);
+      el.addEventListener('touchcancel', release);
+      el.addEventListener('mousedown', press);
+      el.addEventListener('mouseup', release);
+      el.addEventListener('mouseleave', release);
+      el.addEventListener('blur', release);
     };
     hold('btn-sprint', () => { this.touch.sprint = true; btn('btn-sprint').classList.add('active'); },
       () => { this.touch.sprint = false; btn('btn-sprint').classList.remove('active'); });
@@ -130,11 +196,29 @@ export class Input {
       () => { this.touch.attack = false; });
     hold('btn-jump', () => { this.touch.jumpPressed = true; });
     hold('btn-interact', () => { this.touch.interactPressed = true; });
-    btn('btn-pause')?.addEventListener('click', () => { this.pressedKeys.add('Escape'); });
+    hold('btn-weapon', () => { this.touch.weaponPressed = true; });
+    hold('btn-medkit', () => { this.touch.medkitPressed = true; });
+    btn('btn-pause')?.addEventListener('click', () => {
+      if (this.onPause) this.onPause();
+      else this.pressedKeys.add('Escape');
+    });
+
+    addEventListener('blur', () => resetStick());
+    addEventListener('orientationchange', () => resetStick());
   }
 
   down(code) { return this.keys.has(code); }
   pressed(code) { return this.pressedKeys.has(code); }
+
+  resetTouch() {
+    this._resetStick?.();
+    Object.assign(this.touch, {
+      moveX: 0, moveY: 0, lookX: 0, lookY: 0, sprint: false, attack: false,
+      jumpPressed: false, interactPressed: false, attackPressed: false,
+      weaponPressed: false, medkitPressed: false,
+    });
+    for (const el of document.querySelectorAll('#touch-buttons .tbtn')) el.classList.remove('pressed', 'active');
+  }
 
   // combined axes: x right, y forward
   moveAxis() {
@@ -173,6 +257,16 @@ export class Input {
     this.touch.interactPressed = false;
     return p;
   }
+  weaponPressed() {
+    const p = this.touch.weaponPressed;
+    this.touch.weaponPressed = false;
+    return p;
+  }
+  medkitPressed() {
+    const p = this.touch.medkitPressed;
+    this.touch.medkitPressed = false;
+    return p;
+  }
   enterExitPressed() { return this.pressed('KeyF'); }
   jumpPressed() { const p = this.pressed('Space') || this.touch.jumpPressed; this.touch.jumpPressed = false; return p; }
 
@@ -182,5 +276,7 @@ export class Input {
     this.touch.jumpPressed = false;
     this.touch.interactPressed = false;
     this.touch.attackPressed = false;
+    this.touch.weaponPressed = false;
+    this.touch.medkitPressed = false;
   }
 }

@@ -20,11 +20,11 @@ A neon-soaked city of six districts, drivable traffic, pedestrians with their ow
 | Jump | `Space` | `⤒` button |
 | Attack / shoot | left mouse / `J` | `👊` button |
 | Interact (shops, taxi, missions) | `E` | `E` button |
-| Enter / exit vehicle | `F` | `E` near a car (auto prompt) |
-| Weapons | `1` fists, `2` pistol, `3` SMG | inventory screen |
+| Enter / exit vehicle | `F` | `E` button near / inside a car |
+| Weapons | `1` fists, `2` pistol, `3` SMG | `FST / PST / SMG` button cycles |
 | Map | `M` | pause menu |
 | Inventory | `I` | pause menu |
-| Use medkit | `H` | inventory |
+| Use medkit | `H` | `+` button |
 | Pause | `Esc` | `☰` button |
 
 ## What is implemented
@@ -58,7 +58,7 @@ A neon-soaked city of six districts, drivable traffic, pedestrians with their ow
 
 **UI**
 - Health/armor bars, money, wanted stars, weapon/ammo, minimap, speedometer, objective panel, dialogue box, notifications, pause menu, settings, city map, inventory, shop screens, game-over screens.
-- Responsive layout with touch joystick and action buttons.
+- Touch controls: dead-zoned joystick, sprint/jump/attack/interact, weapon cycle and medkit buttons, landscape and portrait layouts with notch-safe insets.
 
 ## Technology
 
