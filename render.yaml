@@ -1,6 +1,17 @@
-# Free-Ares on Render (free plan, no credit card for the free instance type).
-# Import this repo at https://dashboard.render.com/blueprints and set the secrets
-# (API keys and admin password).
+# Free-Ares demo on Render's free plan.
+#
+# This blueprint is for trying the product, NOT for keeping data. A free web
+# service has an ephemeral filesystem: every deploy, restart and idle
+# spin-down (after 15 minutes without traffic) wipes ./data — projects, the
+# SQLite database, run history, the AI journal and the E2B budget meter.
+# Free instances also cannot attach a persistent disk.
+#
+# Use render.production.yaml (paid instance + persistent disk) when the data
+# matters, and keep scripts/backup.py running against whatever data dir you
+# use. See docs/hosting-storage.md.
+#
+# Import this repo at https://dashboard.render.com/blueprints and set the
+# secrets (API keys and admin password).
 services:
   - type: web
     name: free-ares
@@ -8,7 +19,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: free
     healthCheckPath: /api/health
-    autoDeploy: true
+    autoDeployTrigger: commit
     envVars:
       - key: OPENROUTER_API_KEY
         sync: false

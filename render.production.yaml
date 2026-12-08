@@ -1,0 +1,69 @@
+# Free-Ares with a persistent disk (paid compute plan).
+#
+# Render only reads render.yaml at the repository root, so this file is inert
+# until you use it. To deploy it, either copy it over render.yaml on a dedicated
+# branch (cp render.production.yaml render.yaml) and point a Blueprint at that
+# branch, or paste its contents into New > Blueprint. Creating the service
+# starts billing.
+#
+# Compared with render.yaml (free demo):
+#   - /data survives deploys, restarts and instance replacements
+#   - no spin-down after 15 idle minutes
+#   - one instance only, no zero-downtime deploys (a disk is attached)
+#
+# Cost at the time of writing: 0.5c-512mb about $7/month, disk $0.25/GB/month
+# (5 GB ≈ $1.25/month). Verify prices on https://render.com/pricing.
+#
+# First deploy: confirm the server can write to /data. The image creates /data
+# owned by the app user; if the mounted disk comes up root-owned the service
+# fails to create the database. Check the deploy log and /api/health, then fix
+# the ownership (run as root for this service or mount a path the image owns).
+services:
+  - type: web
+    name: free-ares
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: 0.5c-512mb
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    # A disk pins the service to one instance and disables zero-downtime
+    # deploys: the old instance stops before the new one starts.
+    numInstances: 1
+    disk:
+      name: free-ares-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      # The disk is mounted at /data; the image already points here.
+      - key: FREEAGENT_DATA_DIR
+        value: /data
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: FREEAGENT_ADMIN_PASSWORD
+        sync: false
+      - key: FREEAGENT_MAX_REQUESTS
+        value: "20"
+      - key: FREEAGENT_GITHUB_MODE
+        value: read
+      - key: E2B_API_KEY
+        sync: false
+      - key: TASKCLOUD_API_KEY
+        sync: false
+      - key: FREEAGENT_CLOUD_BACKEND
+        value: "e2b"
+      - key: TASKCLOUD_IDLE_SECONDS
+        value: "120"
+      - key: TASKCLOUD_MAX_SESSION_MINUTES
+        value: "60"
+      - key: E2B_SESSION_SECONDS
+        value: "3600"
+      # The local terminal only runs inside a bubblewrap sandbox. If this
+      # runtime blocks unprivileged user namespaces the server disables the
+      # terminal at startup (see /api/health) and the cloud computer is the
+      # way to execute commands.
+      - key: FREEAGENT_TERMINAL
+        value: "auto"
+      - key: E2B_FREE_HOURS
+        value: "20"
+      - key: FREEAGENT_DAILY_REQUESTS
+        value: "50"

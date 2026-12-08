@@ -25,6 +25,8 @@ freeagent cloud status -p ./projects/demo
 freeagent orchestrate "goal" -p ./demo --dry-run   # multi-agent plan only
 freeagent orchestrate "goal" -p ./demo --max-requests 12 --max-steps 3
 cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/static
+python scripts/backup.py --data-dir ./data --out /backups/fa-$(date -u +%Y%m%dT%H%M%SZ)
+python scripts/backup.py --check /backups/fa-...   # integrity + checksums
 ```
 
 ## Layout
@@ -213,6 +215,13 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   backend `e2b`, port 12000, `--data-dir ./data`. The agent runtime has no
   supervisor and is reaped when idle, so a permanent deployment belongs on
   Render (`render.yaml`) or a systemd host — see `docs/deployment.md`.
+- `docs/hosting-storage.md` maps `./data` (SQLite, project trees, trash, E2B
+  meter, AI journal) and the hosting options: `render.yaml` is a demo on the
+  free plan (ephemeral filesystem, wiped on every deploy/spin-down);
+  `render.production.yaml` adds a paid instance and a 5 GB disk at `/data`.
+  `scripts/backup.py` snapshots both SQLite files through the online backup
+  API, copies project trees with symlinks preserved, writes a manifest and
+  supports `--check`; `tests/test_backup.py` covers backup and restore.
 - Deployment: `Dockerfile` (node build stage + python runtime) and
   `render.yaml` (free Docker web service). The app honours `PORT`.
 
