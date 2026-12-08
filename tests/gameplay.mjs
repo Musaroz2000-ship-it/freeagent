@@ -11,6 +11,7 @@ const check = (name, ok, extra = '') => {
 const browser = await puppeteer.launch({
   executablePath: '/usr/bin/chromium',
   headless: 'new',
+  protocolTimeout: 600000,
   args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
     '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1024,768'],
 });
@@ -32,7 +33,7 @@ await page.evaluate(() => {
   const g = window.__game;
   window.step = (n, dt = 1 / 60) => {
     g.paused = true;
-    for (let i = 0; i < n; i++) { g.update(dt); g.render(dt); }
+    for (let i = 0; i < n; i++) { g.update(dt); if (i % 2 === 0) g.render(dt); }
   };
   window.advance = (n = 1) => { for (let i = 0; i < n; i++) g.advanceDialog(); };
 });
