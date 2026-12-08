@@ -40,9 +40,20 @@ GITHUB_WRITE_TOOLS = (
     "github_save_project",
 )
 GITHUB_TOOLS = GITHUB_READ_TOOLS + GITHUB_WRITE_TOOLS
+BROWSER_TOOLS = (
+    "browser_open",
+    "browser_read",
+    "browser_screenshot",
+    "browser_follow",
+    "browser_click",
+    "browser_fill",
+    "browser_tabs",
+    "browser_state",
+    "browser_close",
+)
 DEFAULT_TOOLS = (
     "write_file", "read_file", "edit_file", "list_files", "run_command"
-) + CLOUD_TOOLS + GITHUB_READ_TOOLS
+) + CLOUD_TOOLS + BROWSER_TOOLS + GITHUB_READ_TOOLS
 FULL_TOOLS = DEFAULT_TOOLS + GITHUB_WRITE_TOOLS
 READONLY_TOOLS = (
     "read_file", "list_files", "run_command", "cloud_status", "cloud_exec",

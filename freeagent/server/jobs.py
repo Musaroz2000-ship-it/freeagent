@@ -363,8 +363,18 @@ class RunManager:
                 cloud_tools = self.cloud.tools_for(job.project_id, workspace, on_event=emit)
             except Exception:
                 cloud_tools = None
+        browser_tools = None
+        if self.cloud is not None and overrides.get("browser", True):
+            try:
+                browser_tools = self.cloud.browser_tools_for(job.project_id, workspace, on_event=emit)
+            except Exception:
+                browser_tools = None
         project = ProjectWorkspace(
-            workspace, github=github_tools, cloud=cloud_tools, isolation=self.isolation
+            workspace,
+            github=github_tools,
+            cloud=cloud_tools,
+            browser=browser_tools,
+            isolation=self.isolation,
         )
 
         limits = Limits(

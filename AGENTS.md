@@ -27,6 +27,7 @@ freeagent orchestrate "goal" -p ./demo --max-requests 12 --max-steps 3
 cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/static
 python scripts/backup.py --data-dir ./data --out /backups/fa-$(date -u +%Y%m%dT%H%M%SZ)
 python scripts/backup.py --check /backups/fa-...   # integrity + checksums
+python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbox
 ```
 
 ## Layout
@@ -144,6 +145,20 @@ python scripts/backup.py --check /backups/fa-...   # integrity + checksums
   both keys exist. E2B uses `lifecycle.on_timeout=pause`, a 1-hour default
   session, and `budget-e2b.json`; state files carry `provider` so switching
   never reuses the wrong sandbox id. Setup: `docs/e2b-cloud-setup.md`.
+- `freeagent/browser/` — the agent's own browser: Chromium + Playwright inside
+  the project's E2B sandbox. `policy.py` (`UrlPolicy`) decides which URLs may be
+  opened, `daemon.py` runs in the sandbox (one Chromium, JSON endpoint on
+  `127.0.0.1:8765`, `serve`/`client` subcommands), `session.py` (`BrowserSession`)
+  uploads the daemon, installs Playwright, starts it in the background and posts
+  one action per call, `tools.py` the `browser_*` tools.
+  Invariants: every URL goes through `UrlPolicy` twice (server and daemon, on
+  navigation and on every redirect); private/loopback/link-local/CGNAT/metadata
+  addresses, `*.internal`, non-http(s) schemes, URLs with embedded credentials and
+  legacy numeric hosts are refused; the daemon starts with `env -i HOME PATH` so
+  no server secret reaches Chromium; form values are never stored; the storage
+  state and screenshots live in `<project>/.freeagent/browser/` with mode 0600.
+  E2B only (TaskCloud cannot host Chromium) — `browser_available` in
+  `/api/health` tells the UI. Docs: `docs/browser.md`.
 - `freeagent/telegram/` — Telegram front-end. `client.py` (Bot API over stdlib),
   `api.py` (Free-Ares REST client with session login), `state.py` (per-chat
   project/run), `bot.py` (commands, progress watcher, uploads, inline buttons).
@@ -154,7 +169,8 @@ python scripts/backup.py --check /backups/fa-...   # integrity + checksums
   code-debug, github, automation). Packaged as package data.
 - `freeagent/templates/` — runnable starter projects copied by `scaffold`.
 - `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform,
-  `test_server_*` (web platform), `test_cloud`, `test_e2b`, `test_telegram` and
+  `test_server_*` (web platform), `test_cloud`, `test_e2b`, `test_browser_*`
+  (policy, daemon, session, tools), `test_telegram` and
   `test_integration_telegram_flow` (Telegram → API → engine → cloud computer).
   `tests/conftest.py` provides `ScriptedModel`, which replaces only the OpenRouter
   HTTP call; the agent loop, tools and executor under test are real.
@@ -189,6 +205,23 @@ python scripts/backup.py --check /backups/fa-...   # integrity + checksums
   request per agent step, so `--max-requests` is the guard that saves the quota.
   Small free models often fail to emit a final message: do not lower
   `max_steps_per_task` below 3, and keep acceptance criteria on tasks.
+
+## Browser gotchas
+- Chromium in a free E2B sandbox (≈470 MB RAM) dies with `V8 process OOM
+  (Failed to reserve virtual memory for CodeRange)` unless it starts with
+  `--js-flags=--jitless`. That also disables WebAssembly.
+- The Playwright sync API is bound to the thread that created it, so the daemon
+  uses a plain `HTTPServer`, not `ThreadingHTTPServer`; every request must stay on
+  that one thread. Do not parallelise browser calls per project.
+- `browser_close` responds and then shuts the daemon down (`on_close` →
+  `httpd.shutdown`), because a dead driver cannot serve the next call. `ensure()`
+  starts a fresh daemon and it reloads `state.json` by itself.
+- Start the daemon through `CloudComputer.exec(..., background=True)`: a plain
+  `nohup ... &` keeps the E2B command open until its timeout and the daemon dies
+  with it.
+- `pip install playwright` alone is not enough: `sudo playwright install-deps
+  chromium` installs the system libraries (E2B gives the user passwordless sudo).
+- Tests never need Chromium: `FakeDriver`/`FakeSession`/`FakeComputer` replace it.
 
 ## Web platform notes
 - Product name is **Free-Ares**; the import package stays `freeagent`.

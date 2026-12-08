@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ..browser import BrowserSession, BrowserTools
 from .backends import E2BBackend, TaskCloudBackend
 from .budget import CloudBudget, CloudBudgetConfig
 from .client import TaskCloudClient
@@ -240,6 +241,22 @@ class CloudService:
         if not self.enabled:
             return None
         return CloudTools(self.for_project(project_id, workspace, on_event=on_event), workspace)
+
+    def browser_tools_for(
+        self,
+        project_id: str,
+        workspace: str | Path,
+        *,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> BrowserTools | None:
+        """Browser tools for one project, or ``None`` when the backend cannot host Chromium."""
+        if not self.enabled or self.backend.name != "e2b":
+            return None
+        session = BrowserSession(
+            self.for_project(project_id, workspace, on_event=on_event),
+            on_event=on_event,
+        )
+        return BrowserTools(session, workspace)
 
     def status(self, project_id: str, workspace: str | Path, *, refresh_usage: bool = False) -> dict[str, Any]:
         if not self.enabled:

@@ -141,6 +141,8 @@ def create_app(
             "active_runs": len(runs._jobs),
             "cloud_configured": bool(getattr(cloud_service, "enabled", False)),
             "cloud_provider": getattr(cloud_service, "provider", None),
+            "browser_available": bool(getattr(cloud_service, "enabled", False))
+            and getattr(cloud_service, "provider", None) == "e2b",
             "daily_requests": runs.quota.summary(),
             "terminal": terminal.describe(),
         }

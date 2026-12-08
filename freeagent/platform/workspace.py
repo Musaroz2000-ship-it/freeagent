@@ -24,12 +24,14 @@ class ProjectWorkspace:
         name: str | None = None,
         github: Any = None,
         cloud: Any = None,
+        browser: Any = None,
         isolation: IsolationBackend | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.name = name or self.root.name
         self.github = github
         self.cloud = cloud
+        self.browser = browser
         self.isolation = isolation
         self.root.mkdir(parents=True, exist_ok=True)
         self.internal_dir.mkdir(parents=True, exist_ok=True)
@@ -69,7 +71,11 @@ class ProjectWorkspace:
     def tool_workspace(self) -> Workspace:
         """The mini ``Workspace`` every agent uses to read/write/run."""
         return Workspace(
-            self.root, github=self.github, cloud=self.cloud, isolation=self.isolation
+            self.root,
+            github=self.github,
+            cloud=self.cloud,
+            browser=self.browser,
+            isolation=self.isolation,
         )
 
     def write(self, relative: str, content: str) -> Path:

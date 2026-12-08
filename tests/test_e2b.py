@@ -448,6 +448,7 @@ def test_api_endpoints_use_e2b_provider(tmp_path: Path) -> None:
         project_id = make_project(client)
         health = client.get("/api/health").json()
         assert health["cloud_provider"] == "e2b"
+        assert health["browser_available"] is True
 
         status = client.get(f"/api/projects/{project_id}/cloud").json()
         assert status["enabled"] is True

@@ -48,6 +48,7 @@ class Workspace:
         max_output: int = MAX_OUTPUT_CHARS,
         github: Any = None,
         cloud: Any = None,
+        browser: Any = None,
         isolation: IsolationBackend | None = None,
         network: bool = True,
     ):
@@ -57,6 +58,7 @@ class Workspace:
         self.max_output = max_output
         self.github = github
         self.cloud = cloud
+        self.browser = browser
         self.isolation = isolation
         self.network = network
 
@@ -138,6 +140,8 @@ class Workspace:
             schemas.extend(self.github.schemas())
         if self.cloud is not None:
             schemas.extend(self.cloud.schemas())
+        if self.browser is not None:
+            schemas.extend(self.browser.schemas())
         return schemas
 
     def _local_schemas(self) -> list[dict[str, Any]]:
@@ -217,6 +221,8 @@ class Workspace:
             return self.github.dispatch(name, arguments)
         if self.cloud is not None and self.cloud.handles(name):
             return self.cloud.dispatch(name, arguments)
+        if self.browser is not None and self.browser.handles(name):
+            return self.browser.dispatch(name, arguments)
         allowed = {"write_file", "read_file", "edit_file", "list_files", "run_command"}
         if name not in allowed:
             available = (
