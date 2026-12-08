@@ -10,6 +10,28 @@ An original open-world crime action game that runs entirely in the browser. No d
 
 A neon-soaked city of six districts, drivable traffic, pedestrians with their own routines, a five-star police pursuit system, a three-mission story chapter, a taxi side job, shops, a safehouse, day/night, weather and full save support.
 
+## Features at a glance
+
+| Area | What you get |
+| --- | --- |
+| World | 1.6 km² procedural city, six districts, landmarks, day/night cycle and dynamic weather |
+| Story | A three-mission chapter, "Neon Heist", with dialogue, a car chase and cash/XP rewards |
+| Driving | Seven vehicle classes with distinct handling, traffic, crash damage and a speedometer |
+| Police | Five-star wanted system, spawning cruisers, pursuit AI, busts and an escape timer |
+| Economy | Weapon, clothing, food, vehicle and property shops, plus a repeatable taxi job |
+| Progression | Cash, XP, levels, reputation and a safehouse you can buy or earn |
+| Saving | Autosave plus manual save, with continue from the main menu |
+| Platform | Desktop mouse/keyboard and touch controls, served as a static site |
+
+## Documentation
+
+- **[Player guide](docs/GUIDE.md)** — how to start, desktop and touch controls, the full story walkthrough, the taxi job, every shop, wanted levels, the safehouse, saving and tips.
+- **[Architecture](docs/ARCHITECTURE.md)** — module layout, game loop, coordinate/grid system, collision, entity and mission systems, save format, rendering/lighting, and recipes for adding a mission, vehicle type or shop.
+
+Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) · [night](docs/screenshot-night.jpg) · [driving](docs/screenshot-driving.jpg).
+
+![NEON CITY at dusk](docs/screenshot-dusk.jpg)
+
 ## Controls
 
 | Action | Desktop | Mobile |
@@ -19,13 +41,15 @@ A neon-soaked city of six districts, drivable traffic, pedestrians with their ow
 | Sprint | `Shift` | `»` button |
 | Jump | `Space` | `⤒` button |
 | Attack / shoot | left mouse / `J` | `👊` button |
-| Interact (shops, taxi, missions) | `E` | `E` button |
-| Enter / exit vehicle | `F` | `E` near a car (auto prompt) |
-| Weapons | `1` fists, `2` pistol, `3` SMG | inventory screen |
-| Map | `M` | pause menu |
-| Inventory | `I` | pause menu |
-| Use medkit | `H` | inventory |
+| Interact (shops, taxi) | `E` | `E` button |
+| Enter / exit vehicle | `F` | keyboard only* |
+| Weapons | `1` fists, `2` pistol, `3` SMG | keyboard only* |
+| Map | `M` | keyboard only* |
+| Inventory | `I` | keyboard only* |
+| Use medkit | `H` | keyboard only* |
 | Pause | `Esc` | `☰` button |
+
+\* The touch layout covers movement, look, sprint, jump, attack, interact and pause. Vehicle entry, weapon switching, the map, the inventory and medkits still use keyboard bindings in this build; see the [player guide](docs/GUIDE.md#touch--mobile) for details.
 
 ## What is implemented
 
@@ -95,6 +119,8 @@ node tests/gameplay.mjs
 - Traffic and pedestrian AI are lightweight; they avoid buildings but do not plan full routes around obstacles.
 - Audio is synthesised in code; there is no licensed music or voice acting.
 - Tested in Chromium; Safari/iOS WebGL performance may vary.
+- The touch layout covers movement, look, combat and interaction, but vehicle entry, weapon switching, the map, the inventory and medkits are keyboard-bound in this build.
+- Saving during the car-delivery stage restores the garage marker but not the mission car, so save before starting the delivery run.
 
 ## License
 
