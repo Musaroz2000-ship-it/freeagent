@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..browser.tools import BROWSER_TOOLS
+from ..documents.tools import DOCUMENT_TOOLS
 
 CLOUD_TOOLS = (
     "cloud_status",
@@ -44,7 +45,7 @@ GITHUB_WRITE_TOOLS = (
 GITHUB_TOOLS = GITHUB_READ_TOOLS + GITHUB_WRITE_TOOLS
 DEFAULT_TOOLS = (
     "write_file", "read_file", "edit_file", "list_files", "run_command"
-) + CLOUD_TOOLS + BROWSER_TOOLS + GITHUB_READ_TOOLS
+) + DOCUMENT_TOOLS + CLOUD_TOOLS + BROWSER_TOOLS + GITHUB_READ_TOOLS
 FULL_TOOLS = DEFAULT_TOOLS + GITHUB_WRITE_TOOLS
 READONLY_TOOLS = (
     "read_file", "list_files", "run_command", "cloud_status", "cloud_exec",

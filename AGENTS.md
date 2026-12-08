@@ -28,6 +28,7 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
 python scripts/backup.py --data-dir ./data --out /backups/fa-$(date -u +%Y%m%dT%H%M%SZ)
 python scripts/backup.py --check /backups/fa-...   # integrity + checksums
 python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbox
+python scripts/documents_smoke.py # live PDF/DOCX/XLSX/CSV/TXT check in an E2B sandbox
 ```
 
 ## Layout
@@ -172,6 +173,23 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
   source URL, redirect chain, sha256, time) goes back to the model and into the
   private ledger `<project>/.freeagent/browser/downloads.json`. Docs:
   `docs/browser.md`.
+- `freeagent/documents/` — read-only analysis of project files (stdlib only, no
+  third-party parsers). `detect.py` (magic bytes first, extension second),
+  `text.py` (control/bidi stripping + `wrap_untrusted`), `office.py` (guarded
+  zip reader + DTD-refusing XML parser), `pdf.py`, `docx.py`, `xlsx.py`,
+  `tabular.py`, `plain.py`, `limits.py` (`Limits`/`Deadline`), `service.py`
+  (`DocumentService`, the only entry point), `tools.py` (`document_detect`,
+  `document_extract`, `document_structure`; `DOCUMENT_TOOLS` is imported by
+  `platform/roles.py`).
+  Invariants: every read goes through `SafeRoot` (`..`, absolute paths, `~`,
+  `.git`, symlinks refused); parsers are bounded by `Limits` and check
+  `Deadline` inside structural loops; zip entry count/size and encrypted entries
+  are rejected before reading; XML with `<!DOCTYPE`/`<!ENTITY` is refused before
+  `ElementTree`; macros, formulas, attachments and external links are never
+  executed or opened; extracted text is wrapped between
+  `<<<BEGIN UNTRUSTED DOCUMENT DATA>>>` markers with chat markers defused, and
+  every tool result carries `"untrusted": true` plus a notice. Docs:
+  `docs/documents.md`.
 - `freeagent/telegram/` — Telegram front-end. `client.py` (Bot API over stdlib),
   `api.py` (Free-Ares REST client with session login), `state.py` (per-chat
   project/run), `bot.py` (commands, progress watcher, uploads, inline buttons).
@@ -183,7 +201,8 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
 - `freeagent/templates/` — runnable starter projects copied by `scaffold`.
 - `tests/` — guard, prompt, CLI, scaffold, SDK-wiring, mini, platform,
   `test_server_*` (web platform), `test_cloud`, `test_e2b`, `test_browser_*`
-  (policy, daemon, session, tools, download), `test_telegram` and
+  (policy, daemon, session, tools, download), `test_documents_*` (formats, pdf,
+  office, safety), `test_telegram` and
   `test_integration_telegram_flow` (Telegram → API → engine → cloud computer).
   `tests/conftest.py` provides `ScriptedModel`, which replaces only the OpenRouter
   HTTP call; the agent loop, tools and executor under test are real.
@@ -235,6 +254,16 @@ python scripts/browser_smoke.py   # live browser check in a throwaway E2B sandbo
 - `pip install playwright` alone is not enough: `sudo playwright install-deps
   chromium` installs the system libraries (E2B gives the user passwordless sudo).
 - Tests never need Chromium: `FakeDriver`/`FakeSession`/`FakeComputer` replace it.
+- Document fixtures are generated in memory (`tests/document_fixtures.py`):
+  hand-built PDFs (including compressed streams and a positioned table), minimal
+  DOCX/XLSX zips. Never commit binary sample files.
+- A `.docx`/`.xlsx` whose zip has no office parts is `corrupt`, not
+  `unsupported`: the extension promised a document. A zip with a different
+  extension is still detected by its contents.
+- `document_extract` never touches the filesystem for writing; a test asserts
+  the project tree is unchanged after detect/extract/structure.
+- PDF tables are a layout heuristic (columns split on horizontal gaps > 12pt),
+  so tests assert on simple, positioned text rather than complex layouts.
 - Download redirects are followed by hand: `APIRequestContext.get(...,
   max_redirects=0)` returns the 3xx, then the daemon joins `Location` and checks
   the policy again. Do not switch to the default redirect handling — it would

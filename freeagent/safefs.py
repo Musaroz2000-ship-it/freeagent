@@ -255,6 +255,24 @@ class SafeRoot:
         except OSError as exc:
             raise SafePathError(exc.strerror or str(exc)) from None
 
+    def read_prefix(self, rel: str, length: int = 8192) -> bytes:
+        """Read the first ``length`` bytes of a regular file, without symlinks."""
+        parts = safe_parts(rel)
+        try:
+            with self._parent(parts) as (fd, name):
+                info = os.lstat(name, dir_fd=fd)
+                if stat.S_ISLNK(info.st_mode):
+                    raise SafePathError("is a symlink")
+                if not stat.S_ISREG(info.st_mode):
+                    raise SafePathError("not a regular file")
+                file_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                try:
+                    return os.read(file_fd, max(0, int(length)))
+                finally:
+                    os.close(file_fd)
+        except OSError as exc:
+            raise SafePathError(exc.strerror or str(exc)) from None
+
     def read_entry(self, rel: str, mode: str | None = None) -> tuple[str, bytes]:
         """Return ``(git_mode, blob)``; symlinks keep their target text."""
         parts = safe_parts(rel)

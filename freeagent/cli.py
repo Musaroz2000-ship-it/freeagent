@@ -62,6 +62,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_mini(args: argparse.Namespace) -> int:
+    from .documents import DocumentTools
     from .mini import AgentLoop, GitHubTools, OpenRouterClient, OpenRouterError, Workspace, setup_logging
 
     task = " ".join(args.task).strip()
@@ -75,7 +76,12 @@ def _cmd_mini(args: argparse.Namespace) -> int:
         github = GitHubTools.from_env(
             args.workspace, mode=args.github_mode, isolation=default_isolation()
         )
-        workspace = Workspace(args.workspace, github=github, isolation=default_isolation())
+        workspace = Workspace(
+            args.workspace,
+            github=github,
+            documents=DocumentTools(args.workspace),
+            isolation=default_isolation(),
+        )
         print(f"model: {client.model}")
         print(f"workspace: {workspace.root}")
         if github is None:

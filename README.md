@@ -78,6 +78,10 @@ playbooks that load into its system prompt:
 - **GitHub** — branch, commit, PR, issues, CI via the `gh` CLI (`GITHUB_TOKEN`
   is injected into the workspace).
 - **Automation** — GitHub Actions cron or local cron/systemd timers.
+- **Documents** — read PDF, DOCX, XLSX, CSV/TSV and TXT files from the project
+  with `document_detect`, `document_extract` and `document_structure`. Parsing is
+  local and stdlib-only, bounded by size/pages/sheets/time, and the text comes
+  back quoted as untrusted data (see [`docs/documents.md`](docs/documents.md)).
 
 ## Starter templates
 
@@ -546,6 +550,7 @@ freeagent/
     github.py       # GitHub REST client + read/write/push policy
     gitlocal.py     # local git: status, diff, commit, branch, push
     github_tools.py # GitHub tools, schemas, confirmations
+  documents/    # read-only PDF/DOCX/XLSX/CSV/TXT analysis + agent tools
   playbooks/    # per-domain guidance injected into the prompt
   templates/    # runnable starter projects
 web/            # React + TypeScript SPA (builds into freeagent/server/static)

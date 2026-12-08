@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..documents.tools import DocumentTools
 from ..isolation import IsolationBackend
 from ..mini.tools import ToolError, Workspace
 
@@ -75,6 +76,7 @@ class ProjectWorkspace:
             github=self.github,
             cloud=self.cloud,
             browser=self.browser,
+            documents=DocumentTools(self.root),
             isolation=self.isolation,
         )
 

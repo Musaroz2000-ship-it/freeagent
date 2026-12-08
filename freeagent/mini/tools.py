@@ -49,6 +49,7 @@ class Workspace:
         github: Any = None,
         cloud: Any = None,
         browser: Any = None,
+        documents: Any = None,
         isolation: IsolationBackend | None = None,
         network: bool = True,
     ):
@@ -59,6 +60,7 @@ class Workspace:
         self.github = github
         self.cloud = cloud
         self.browser = browser
+        self.documents = documents
         self.isolation = isolation
         self.network = network
 
@@ -142,6 +144,8 @@ class Workspace:
             schemas.extend(self.cloud.schemas())
         if self.browser is not None:
             schemas.extend(self.browser.schemas())
+        if self.documents is not None:
+            schemas.extend(self.documents.schemas())
         return schemas
 
     def _local_schemas(self) -> list[dict[str, Any]]:
@@ -223,12 +227,15 @@ class Workspace:
             return self.cloud.dispatch(name, arguments)
         if self.browser is not None and self.browser.handles(name):
             return self.browser.dispatch(name, arguments)
+        if self.documents is not None and self.documents.handles(name):
+            return self.documents.dispatch(name, arguments)
         allowed = {"write_file", "read_file", "edit_file", "list_files", "run_command"}
         if name not in allowed:
             available = (
                 set(allowed)
                 | (self.github.names() if self.github is not None else set())
                 | (self.cloud.names() if self.cloud is not None else set())
+                | (self.documents.names() if self.documents is not None else set())
             )
             return f"ERROR: unknown tool {name!r}. Available: {', '.join(sorted(available))}"
         try:
