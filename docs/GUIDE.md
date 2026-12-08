@@ -84,7 +84,7 @@ The story is a linear six-stage chapter, followed by free roam. A yellow ring, l
 | --- | --- | --- | --- | --- |
 | 1 | Meet Rex | Neon Spire plaza — marker at the south side of the spire | Walk into the marker. Rex talks, then sends you to the docks. | — |
 | 2 | Steal the Vortex GT | Docks, south-east of downtown | The pink sports car is parked at the marker. Press `F` next to it. | — |
-| 3 | Deliver the car | Garage, south-west downtown | Drive the Vortex GT into the garage marker. You must still be in the mission car. | **+$600**, +80 XP |
+| 3 | Deliver the car | Garage, north-west downtown | Drive the Vortex GT into the garage marker. You must still be in the mission car. | **+$600**, +80 XP |
 | 4 | Collect 3 packages | Docks, beach and stadium | Visit each marker in turn. Get within about 5 m; the marker moves to the next package. | — |
 | 5 | Deliver the packages | Garage | Reach the garage marker with the packages. | **+$900**, +120 XP |
 | 6 | Lose the police | Anywhere | The job sets you to a 2-star wanted level. Break line of sight and get more than 70 m from every police unit until the stars clear. | **+$1,500**, +200 XP |
@@ -96,7 +96,7 @@ The story is a linear six-stage chapter, followed by free roam. A yellow ring, l
 
 **The Vortex GT.** The car is a pink `sports` class vehicle parked at the docks. It handles well and is fast, which helps on the delivery. While you are still stealing it (the first driving stage), wrecking it spawns a replacement back at the docks and the objective marker returns there.
 
-**The delivery.** The garage is the orange **GARAGE** storefront in the south-west. The check is generous (about 16 m) but you must arrive *inside the mission car*. On arrival the car is removed, you are placed outside and the next stage starts.
+**The delivery.** The garage is the orange **GARAGE** storefront in the north-west. The check is generous (about 16 m) but you must arrive *inside the mission car*. On arrival the car is removed, you are placed outside and the next stage starts.
 
 **The three packages.** In order: docks, beach, stadium. The marker moves each time you collect one. You can drive between them, but the collection radius is small, so park and step onto the marker. The objective panel tracks the count.
 
@@ -123,12 +123,12 @@ Every shop is a street-front counter with a neon sign and a coloured pad in fron
 | Shop | District / position | Sells | Prices |
 | --- | --- | --- | --- |
 | **AMMU-NATION** | Downtown, south of the spire (75, 225) | Pistol, SMG, ammo, body armor | Pistol $300 · pistol ammo ×30 $60 · SMG $1,200 · SMG ammo ×60 $110 · armor $250 |
-| **THREADS** | Downtown, east (225, 75) | Six outfits | Free |
-| **NEON AUTOS** | Downtown, west (-75, -75) | Vehicles delivered nearby | Sedan $1,800 · Thunder V8 $4,200 · Neon Blade $3,600 · Vortex GT $6,200 |
-| **BYTE BURGER** | Downtown, north-west (75, -75) | Food and medkits | Burger $25 (+25 health) · Medkit $120 (+60 health) |
-| **ST. NEON HOSPITAL** | Downtown, west (-225, 75) | Full treatment | $100 (restores all health) |
-| **SAFEHOUSE** | Downtown, south-east (225, -225) | Property, rest, save | $2,000 to buy · rest and save free once owned |
-| **GARAGE** | Downtown, south-west (-225, -225) | Mission drop-off | — |
+| **THREADS** | Downtown, south-east (225, 75) | Six outfits | Free |
+| **NEON AUTOS** | Downtown, north-west (-75, -75) | Vehicles delivered nearby | Sedan $1,800 · Thunder V8 $4,200 · Neon Blade $3,600 · Vortex GT $6,200 |
+| **BYTE BURGER** | Downtown, north-east (75, -75) | Food and medkits | Burger $25 (+25 health) · Medkit $120 (+60 health) |
+| **ST. NEON HOSPITAL** | Downtown, south-west (-225, 75) | Full treatment | $100 (restores all health) |
+| **SAFEHOUSE** | Downtown, north-east (225, -225) | Property, rest, save | $2,000 to buy · rest and save free once owned |
+| **GARAGE** | Downtown, north-west (-225, -225) | Mission drop-off | — |
 
 Buying a vehicle through Neon Autos spawns it at a nearby road node, not inside the showroom. Bought vehicles are added to your current session; they are not permanently stored in the save.
 
@@ -159,7 +159,7 @@ Police gunfire is the main threat in a long chase. Armor is worth buying before 
 
 ## The safehouse
 
-The safehouse is a purple storefront in the south-east. It becomes yours when you finish the story chapter, or you can buy it earlier for **$2,000**.
+The safehouse is a purple storefront in the north-east. It becomes yours when you finish the story chapter, or you can buy it earlier for **$2,000**.
 
 Once owned, the safehouse menu offers:
 
