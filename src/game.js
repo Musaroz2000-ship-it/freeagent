@@ -107,7 +107,7 @@ export class Game {
       if (!this.inGame) {
         this.camera.position.set(Math.sin(performance.now() * 0.0001) * 60, 26, 70);
         this.camera.lookAt(0, 10, 0);
-        this.city.update(0.016, 0.4);
+        this.city.update(0.016, 0.4, 0);
         this.renderer.render(this.scene, this.camera);
         requestAnimationFrame(loop);
       }
@@ -271,7 +271,7 @@ export class Game {
 
     const night = this.env.update(dt, this.hour, this.camera, this.player.pos);
     this.nightFactor = night.nightFactor;
-    this.city.update(dt, this.nightFactor);
+    this.city.update(dt, this.nightFactor, this.env.rainIntensity);
     this.audio.setRain(this.env.weather === 'clear' ? 0 : this.env.rainIntensity);
     this.audio.setSiren(this.state.wanted > 0 ? Math.min(3, this.state.wanted) : 0);
 
@@ -349,7 +349,7 @@ export class Game {
     }
     this.input.endFrame();
     this.hud.update(dt, this);
-    this.city.update(dt, this.nightFactor);
+    this.city.update(dt, this.nightFactor, this.env.rainIntensity);
     this.env.update(dt, this.hour, this.camera, this.player.pos);
   }
 
