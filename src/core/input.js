@@ -52,7 +52,11 @@ export class Input {
 
   requestLock() {
     if (this.isTouch) return;
-    try { this.canvas.requestPointerLock?.(); } catch (_) { /* ignore */ }
+    if (document.pointerLockElement === this.canvas) return;
+    try {
+      const pending = this.canvas.requestPointerLock?.();
+      if (pending?.catch) pending.catch(() => { /* another lock request is in flight */ });
+    } catch (_) { /* ignore */ }
   }
   releaseLock() { try { document.exitPointerLock?.(); } catch (_) { /* ignore */ } }
 
