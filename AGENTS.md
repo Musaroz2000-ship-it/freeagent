@@ -213,8 +213,9 @@ python scripts/backup.py --check /backups/fa-...   # integrity + checksums
 - `scripts/serve.sh` starts the server with the cloud key taken from the
   environment (it refuses to start without `E2B_API_KEY`); defaults are
   backend `e2b`, port 12000, `--data-dir ./data`. The agent runtime has no
-  supervisor and is reaped when idle, so a permanent deployment belongs on
-  Render (`render.yaml`) or a systemd host — see `docs/deployment.md`.
+  supervisor and is reaped when idle, so a permanent deployment belongs on a
+  Render service with a persistent disk (`render.production.yaml`) or a systemd
+  host — see `docs/deployment.md` and `docs/hosting-storage.md`.
 - `docs/hosting-storage.md` maps `./data` (SQLite, project trees, trash, E2B
   meter, AI journal) and the hosting options: `render.yaml` is a demo on the
   free plan (ephemeral filesystem, wiped on every deploy/spin-down);

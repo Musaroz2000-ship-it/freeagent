@@ -24,12 +24,18 @@ that runtime:
 So there is no in-runtime way to autostart Free-Ares or to restart it after the
 sandbox is recycled. Use one of the options below for a real service.
 
-## Option 1 — Render (free plan)
+## Option 1 — Render with a persistent disk
 
-Import the repository at <https://dashboard.render.com/blueprints>; `render.yaml`
-defines the service. Set `E2B_API_KEY` (and the other `sync: false` values) in
-the dashboard — the blueprint only names them. Render starts the container on
-deploy, restarts it after a crash, polls `/api/health`, and honours `PORT`.
+`render.yaml` is a free demo: a free web service has an ephemeral filesystem,
+so it loses the database, the projects and the E2B meter on every deploy,
+restart and idle spin-down. For real data use `render.production.yaml` (paid
+instance, 5 GB disk at `/data`): copy it over `render.yaml` on a dedicated
+branch and point a Blueprint at that branch, then import it at
+<https://dashboard.render.com/blueprints>. Set `E2B_API_KEY` (and the other
+`sync: false` values) in the dashboard — the blueprint only names them. Render
+starts the container on deploy, restarts it after a crash, polls `/api/health`,
+and honours `PORT`. See `docs/hosting-storage.md` for what the disk holds and
+how to back it up.
 
 ## Option 2 — Docker
 
