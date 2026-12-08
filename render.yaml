@@ -18,10 +18,12 @@ services:
         value: "20"
       - key: FREEAGENT_GITHUB_MODE
         value: read
+      - key: E2B_API_KEY
+        sync: false
       - key: TASKCLOUD_API_KEY
         sync: false
       - key: FREEAGENT_CLOUD_BACKEND
-        value: "auto"
+        value: "e2b"
       - key: TASKCLOUD_IDLE_SECONDS
         value: "120"
       - key: TASKCLOUD_MAX_SESSION_MINUTES

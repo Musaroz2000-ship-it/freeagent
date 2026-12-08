@@ -208,6 +208,11 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   under `ai_weights`, `provider_limits`, `circuit`; `RunManager._apply_ai_settings()`
   re-applies them on start. Per-project pins use
   `PUT/DELETE /api/projects/{id}/model` and win over the global `model_pin`.
+- `scripts/serve.sh` starts the server with the cloud key taken from the
+  environment (it refuses to start without `E2B_API_KEY`); defaults are
+  backend `e2b`, port 12000, `--data-dir ./data`. The agent runtime has no
+  supervisor and is reaped when idle, so a permanent deployment belongs on
+  Render (`render.yaml`) or a systemd host — see `docs/deployment.md`.
 - Deployment: `Dockerfile` (node build stage + python runtime) and
   `render.yaml` (free Docker web service). The app honours `PORT`.
 
