@@ -47,13 +47,15 @@
   </div>
 
   <div id="mobile-controls" class="hidden">
-    <div id="joystick"><div id="joystick-stick"></div></div>
+    <div id="joystick" aria-label="Movement joystick"><div id="joystick-stick"></div></div>
     <div id="touch-buttons">
-      <button class="tbtn" id="btn-attack" aria-label="Attack">👊</button>
-      <button class="tbtn" id="btn-jump" aria-label="Jump">⤒</button>
-      <button class="tbtn" id="btn-interact" aria-label="Interact">E</button>
+      <button class="tbtn util" id="btn-weapon" aria-label="Switch weapon"><span id="btn-weapon-label">FST</span></button>
+      <button class="tbtn util" id="btn-medkit" aria-label="Use medkit">✚<span id="medkit-count" class="count">0</span></button>
+      <button class="tbtn util" id="btn-pause" aria-label="Pause">☰</button>
+      <button class="tbtn" id="btn-interact" aria-label="Interact or enter vehicle">E</button>
       <button class="tbtn" id="btn-sprint" aria-label="Sprint">»</button>
-      <button class="tbtn small" id="btn-pause" aria-label="Pause">☰</button>
+      <button class="tbtn" id="btn-jump" aria-label="Jump">⤒</button>
+      <button class="tbtn" id="btn-attack" aria-label="Attack">ATK</button>
     </div>
   </div>
 

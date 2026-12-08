@@ -28,6 +28,10 @@ export class HUD {
     this.gearEl = $('gear');
     this.weaponEl = $('weapon-name');
     this.ammoEl = $('ammo');
+    this.weaponBtn = $('btn-weapon-label');
+    this.medkitBtn = $('btn-medkit');
+    this.medkitCountEl = $('medkit-count');
+    this._medkits = null;
     this.clockEl = $('clock-time');
     this.weatherEl = $('weather');
     this.districtEl = $('district');
@@ -55,6 +59,20 @@ export class HUD {
   setWeapon(name, ammo) {
     this.weaponEl.textContent = name.toUpperCase();
     this.ammoEl.textContent = ammo === null ? '' : `${ammo}`;
+    if (this.weaponBtn) {
+      const w = name.toLowerCase();
+      this.weaponBtn.textContent = w === 'smg' ? 'SMG' : w === 'pistol' ? 'PST' : 'FST';
+      this.weaponBtn.parentElement?.setAttribute('data-weapon', w);
+      this.weaponBtn.parentElement?.setAttribute('aria-label', `Switch weapon (${w})`);
+    }
+  }
+
+  setMedkits(n) {
+    if (!this.medkitBtn || n === this._medkits) return;
+    this._medkits = n;
+    if (this.medkitCountEl) this.medkitCountEl.textContent = `${n}`;
+    this.medkitBtn.classList.toggle('empty', n <= 0);
+    this.medkitBtn.setAttribute('aria-label', `Use medkit (${n} left)`);
   }
 
   setObjective(text) {
