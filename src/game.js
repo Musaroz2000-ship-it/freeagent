@@ -128,8 +128,9 @@ export class Game {
         }
       }
       if (!this.inGame) return;
-      if (e.code === 'KeyM' && !this.paused) { this.menus.openMap(); this.pause(); }
-      if (e.code === 'KeyI' && !this.paused) { this.menus.openInventory(); this.pause(); }
+      // pause() opens the pause screen, so the overlay must be shown after it
+      if (e.code === 'KeyM' && !this.paused) { this.pause(); this.menus.openMap(); }
+      if (e.code === 'KeyI' && !this.paused) { this.pause(); this.menus.openInventory(); }
       if (e.code === 'Digit1') this.selectWeapon('fists');
       if (e.code === 'Digit2') this.selectWeapon('pistol');
       if (e.code === 'Digit3') this.selectWeapon('smg');
