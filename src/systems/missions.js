@@ -4,6 +4,9 @@ import { Vehicle } from '../entities/vehicle.js';
 const GARAGE = { x: -225, z: -225 };
 const SPIRE = { x: 75, z: 120 };
 const CAR_SPOT = { x: 450, z: 640 };
+// Road junction just outside the stadium's collision box.
+const STADIUM = { x: -650, z: -500 };
+const DOCK_CAR = { x: 600, z: 690 };
 const PACKAGES = [
   { x: 525, z: 675, name: 'Docks package' },
   { x: -675, z: 525, name: 'Beach package' },
@@ -20,6 +23,13 @@ export class MissionSystem {
     this.packages = [];
     this.taxi = null;
     this.taxiTimer = 0;
+    this.courier = null;
+    this.chapterCar = null;
+    this.chapterCarStolen = false;
+    this.protect = null;
+    this._protectSecs = -1;
+    this._courierSecs = -1;
+    this.chapter = 1;
     this.started = false;
     this.completed = false;
   }
@@ -81,8 +91,9 @@ export class MissionSystem {
     }, 1500);
   }
 
-  setStage(stage) {
+  setStage(stage, restore = false) {
     this.stage = stage;
+    this.chapter = stage >= 7 ? 2 : 1;
     this.game.state.missionStage = stage;
     switch (stage) {
       case 0:
@@ -112,23 +123,69 @@ export class MissionSystem {
         this.game.setWanted(2);
         break;
       case 6:
-        this.completed = true;
         this.removeMarker();
         this.objective(null);
         this.game.state.property = true;
-        this.game.state.missionsDone = ['neon_heist'];
-        this.game.hud.banner('CHAPTER ONE COMPLETE', 'NEON CITY is yours — free roam unlocked');
-        this.game.showDialogue('REX', [
-          "You lost them. Nice work.",
-          "The safehouse is yours. Lay low, spend your cash, and keep your phone close — there's more work coming.",
-        ], () => {});
-        this.game.audio?.sfx('mission');
+        this.addMissionDone('neon_heist');
+        if (!restore) {
+          this.game.hud.banner('CHAPTER ONE COMPLETE', 'NEON CITY is yours — free roam unlocked');
+          this.game.showDialogue('REX', [
+            "You lost them. Nice work.",
+            "The safehouse is yours. Lay low, spend your cash, and keep your phone close — there's more work coming.",
+          ], () => this.startChapterTwo());
+          this.game.audio?.sfx('mission');
+        }
+        break;
+      case 7:
+        this.protect = null;
+        this._protectSecs = -1;
+        this.objective('Meet the client outside the stadium');
+        this.createMarker(STADIUM.x, STADIUM.z, 0x25f4ee);
+        break;
+      case 8:
+        this.chapterCarStolen = false;
+        this.objective('Steal the armored van from the docks');
+        this.spawnChapterCar();
+        break;
+      case 9:
+        this.objective('Lose the final Viper pursuit');
+        this.removeMarker();
+        this.game.setWanted(4);
+        break;
+      case 10:
+        this.completed = true;
+        this.removeMarker();
+        this.objective(null);
+        this.addMissionDone('chapter_two');
+        if (!restore) {
+          this.game.hud.banner('CHAPTER TWO COMPLETE', 'NEON CITY has a new legend — free roam continues');
+          this.game.showDialogue('REX', [
+            "You just outran the whole Viper fleet. Word is the boss wants a meeting.",
+            "For now, enjoy the city. Side jobs are always open if you need cash.",
+          ], () => {});
+          this.game.audio?.sfx('mission');
+        }
         break;
       default:
         this.removeMarker();
         this.objective(null);
         break;
     }
+  }
+
+  addMissionDone(id) {
+    const done = new Set(this.game.state.missionsDone || []);
+    done.add(id);
+    this.game.state.missionsDone = [...done];
+  }
+
+  startChapterTwo() {
+    if (this.stage >= 7) return;
+    this.setStage(7);
+    this.game.showDialogue('REX', [
+      "That phone I told you to keep? It's ringing.",
+      "A client at the stadium needs muscle for one night. Keep them breathing and the Vipers lose face.",
+    ], () => {});
   }
 
   spawnMissionCar() {
@@ -139,6 +196,25 @@ export class MissionSystem {
     this.missionCar = v;
     this.game.vehicles.push(v);
     this.createMarker(CAR_SPOT.x, CAR_SPOT.z, 0xff2e88);
+  }
+
+  spawnChapterCar() {
+    this.removeChapterCar();
+    const v = new Vehicle(this.game.scene, this.game.city, 'van', 0x8dffb0);
+    v.place(DOCK_CAR.x, DOCK_CAR.z, Math.PI * 0.5);
+    v.isMissionCar = true;
+    this.chapterCar = v;
+    this.chapterCarStolen = false;
+    this.game.vehicles.push(v);
+    this.createMarker(DOCK_CAR.x, DOCK_CAR.z, 0x8dffb0);
+  }
+
+  removeChapterCar() {
+    if (!this.chapterCar) return;
+    this.game.scene.remove(this.chapterCar.group);
+    const idx = this.game.vehicles.indexOf(this.chapterCar);
+    if (idx >= 0) this.game.vehicles.splice(idx, 1);
+    this.chapterCar = null;
   }
 
   completeMission(reward, xp) {
@@ -157,6 +233,7 @@ export class MissionSystem {
       this.markerRing.position.y = 6 + Math.sin(performance.now() * 0.003) * 0.4;
     }
     if (this.taxi) this.updateTaxi(dt);
+    if (this.courier) this.updateCourier(dt);
     if (!this.started) return;
 
     const near = (x, z, r) => Math.hypot(p.pos.x - x, p.pos.z - z) < r;
@@ -191,6 +268,7 @@ export class MissionSystem {
           if (idx >= 0) this.game.vehicles.splice(idx, 1);
           this.missionCar = null;
           if (p.inVehicle) p.inVehicle = null;
+          p.group.visible = true;
           p.pos.set(GARAGE.x, 0, GARAGE.z + 14);
           this.completeMission(600, 80);
           this.setStage(3);
@@ -230,6 +308,84 @@ export class MissionSystem {
           this.setStage(6);
         }
         break;
+      case 7:
+        if (!this.protect) {
+          if (near(STADIUM.x, STADIUM.z, 9)) {
+            this.protect = { timer: 45, x: STADIUM.x, z: STADIUM.z, radius: 60, warn: 0 };
+            this._protectSecs = -1;
+            this.game.setWanted(3);
+            this.objective('Protect the client — survive the ambush');
+            this.game.showDialogue('CLIENT', [
+              "The Vipers want me dead. Keep them off me for one minute.",
+              "Hold the junction — don't let them push you out.",
+            ], () => {});
+            g.audio?.sfx('pickup');
+          }
+          break;
+        }
+        if (near(this.protect.x, this.protect.z, this.protect.radius)) {
+          this.protect.timer -= dt;
+          this.protect.warn = 0;
+        } else {
+          this.protect.warn += dt;
+          if (this.protect.warn > 2.5) {
+            this.protect.warn = 0;
+            g.hud.toast('Return to the client!', 'bad');
+          }
+        }
+        {
+          const secs = Math.max(0, Math.ceil(this.protect.timer));
+          if (secs !== this._protectSecs) {
+            this._protectSecs = secs;
+            this.objective(`Protect the client — ${secs}s`);
+          }
+        }
+        if (this.protect.timer <= 0) {
+          this.protect = null;
+          this.game.setWanted(0);
+          this.completeMission(1200, 160);
+          this.setStage(8);
+          this.game.showDialogue('REX', [
+            "Client walked out without a scratch. They paid double.",
+            "Now hit the docks — a Viper armored van is sitting there unguarded.",
+          ], () => {});
+        }
+        break;
+      case 8:
+        if (!this.chapterCar) break;
+        if (this.chapterCar.health <= 0) {
+          g.hud.toast('The van is wrecked. Another is waiting at the docks.', 'bad');
+          this.spawnChapterCar();
+          this.objective('Steal the armored van from the docks');
+          break;
+        }
+        if (!this.chapterCarStolen) {
+          this.moveMarker(this.chapterCar.pos.x, this.chapterCar.pos.z);
+          if (p.inVehicle === this.chapterCar) {
+            this.chapterCarStolen = true;
+            this.createMarker(GARAGE.x, GARAGE.z, 0x8dffb0);
+            this.objective('Deliver the armored van to the garage');
+            g.hud.toast('Armored van acquired — get it to the garage', 'good');
+          }
+        } else if (p.inVehicle === this.chapterCar && near(GARAGE.x, GARAGE.z, 16)) {
+          this.removeChapterCar();
+          if (p.inVehicle) p.inVehicle = null;
+          p.group.visible = true;
+          p.pos.set(GARAGE.x, 0, GARAGE.z + 14);
+          this.completeMission(1500, 180);
+          this.setStage(9);
+          this.game.showDialogue('REX', [
+            "Van's in the garage and the Vipers are out for blood.",
+            "They're sending everything they have. Lose the final pursuit and this city is yours.",
+          ], () => {});
+        }
+        break;
+      case 9:
+        if (g.wanted === 0) {
+          this.completeMission(2500, 300);
+          this.setStage(10);
+        }
+        break;
       default:
         break;
     }
@@ -237,7 +393,7 @@ export class MissionSystem {
 
   // ---------- taxi side job ----------
   taxiAvailable() {
-    return !this.taxi && !this.game.player.inVehicle;
+    return !this.taxi && !this.courier && !this.game.player.inVehicle;
   }
 
   startTaxi(taxiVehicle) {
@@ -258,7 +414,7 @@ export class MissionSystem {
       g.hud.toast('Taxi job failed — passenger gave up', 'bad');
       this.removeMarker();
       this.taxi = null;
-      this.objective(this.stage < 6 && this.started ? null : null);
+      this.objective(null);
       return;
     }
     const p = g.player;
@@ -283,21 +439,132 @@ export class MissionSystem {
         g.audio?.sfx('cash');
         this.removeMarker();
         this.taxi = null;
-        this.objective(this.stage < 6 ? null : null);
-        g.hud.setObjective(null);
+        this.objective(null);
       }
     }
   }
 
+  // ---------- courier side job ----------
+  courierAvailable() {
+    return !this.courier && !this.taxi && !this.game.player.inVehicle;
+  }
+
+  startCourier(vanVehicle = null) {
+    const city = this.game.city;
+    const pickup = city.randomRoadNode(120, this.game.player.pos, 380);
+    this.courier = {
+      vehicle: vanVehicle || null,
+      phase: 'pickup',
+      pickup,
+      destination: null,
+      timer: 60,
+      baseReward: 200 + Math.floor(Math.random() * 80),
+    };
+    if (vanVehicle) vanVehicle.isCourierVan = true;
+    this._courierSecs = -1;
+    this.createMarker(pickup.x, pickup.z, 0x8dffb0);
+    this.objective('Courier job: collect the package');
+    this.game.hud.toast('Courier job started — reach the pickup', 'good');
+  }
+
+  updateCourier(dt) {
+    const g = this.game;
+    const c = this.courier;
+    c.timer -= dt;
+    const secs = Math.max(0, Math.ceil(c.timer));
+    if (secs !== this._courierSecs) {
+      this._courierSecs = secs;
+      const label = c.phase === 'pickup' ? 'collect the package' : 'deliver the package';
+      this.objective(`Courier job: ${label} — ${secs}s`);
+    }
+    if (c.timer <= 0) {
+      g.hud.toast('Courier job failed — the package went stale', 'bad');
+      this.removeMarker();
+      this.courier = null;
+      this.objective(null);
+      return;
+    }
+    const p = g.player;
+    if (c.phase === 'pickup') {
+      this.moveMarker(c.pickup.x, c.pickup.z);
+      if (Math.hypot(p.pos.x - c.pickup.x, p.pos.z - c.pickup.z) < 8) {
+        c.phase = 'deliver';
+        c.destination = g.city.randomRoadNode(160, c.pickup, 500);
+        c.timer = 75;
+        this._courierSecs = -1;
+        this.createMarker(c.destination.x, c.destination.z, 0x8dffb0);
+        this.objective('Courier job: deliver the package');
+        g.hud.toast('Package collected — hit the drop-off', 'good');
+        g.audio?.sfx('pickup');
+      }
+    } else if (c.destination) {
+      this.moveMarker(c.destination.x, c.destination.z);
+      if (Math.hypot(p.pos.x - c.destination.x, p.pos.z - c.destination.z) < 11) {
+        const bonus = Math.round(Math.min(150, c.timer * 2));
+        const pay = c.baseReward + bonus;
+        g.addMoney(pay);
+        g.addXp(30);
+        g.state.courierRuns = (g.state.courierRuns || 0) + 1;
+        g.hud.toast(`Delivery complete +$${pay}`, 'money');
+        g.audio?.sfx('cash');
+        this.removeMarker();
+        this.courier = null;
+        this.objective(null);
+      }
+    }
+  }
+
+  getCourierSaveState() {
+    if (!this.courier) return null;
+    const c = this.courier;
+    return {
+      phase: c.phase,
+      pickup: c.pickup,
+      destination: c.destination,
+      timer: c.timer,
+      baseReward: c.baseReward,
+    };
+  }
+
+  restoreCourier(s) {
+    if (!s || !s.pickup) return;
+    this.courier = {
+      vehicle: null,
+      phase: s.phase === 'deliver' ? 'deliver' : 'pickup',
+      pickup: s.pickup,
+      destination: s.destination || null,
+      timer: s.timer > 0 ? s.timer : 60,
+      baseReward: s.baseReward || 220,
+    };
+    this._courierSecs = -1;
+    if (this.courier.phase === 'deliver' && this.courier.destination) {
+      this.createMarker(this.courier.destination.x, this.courier.destination.z, 0x8dffb0);
+      this.objective('Courier job: deliver the package');
+    } else {
+      this.createMarker(this.courier.pickup.x, this.courier.pickup.z, 0x8dffb0);
+      this.objective('Courier job: collect the package');
+    }
+  }
+
   getSaveState() {
-    return { stage: this.stage, completed: this.completed, started: this.started };
+    return {
+      stage: this.stage,
+      chapter: this.chapter,
+      completed: this.completed,
+      started: this.started,
+      courierRuns: this.game.state.courierRuns || 0,
+    };
   }
 
   loadSaveState(s) {
     if (!s) return;
     this.started = !!s.started;
-    this.completed = !!s.completed;
     this.stage = s.stage || 0;
-    if (this.started && this.stage < 6) this.setStage(this.stage);
+    this.completed = this.stage >= 10;
+    if (!this.started) return;
+    this.setStage(this.stage, true);
+    // Stage 6 only advances through the chapter-one outro dialogue; restart it
+    // on load so a save made right after the finale cannot strand the story.
+    if (this.stage === 6) this.startChapterTwo();
   }
 }

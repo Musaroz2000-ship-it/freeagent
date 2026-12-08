@@ -179,9 +179,11 @@ export class Game {
     this.missions = new MissionSystem(this);
     if (isNew) {
       this.state.missionStage = 0;
+      this.state.courierJob = null;
       this.missions.start();
     } else {
-      this.missions.loadSaveState({ stage: this.state.missionStage, started: true, completed: this.state.missionStage >= 6 });
+      this.missions.loadSaveState({ stage: this.state.missionStage, started: true });
+      this.missions.restoreCourier(this.state.courierJob);
     }
     this.npcs.populate(this.player);
     this.setWanted(this.state.wanted || 0);
@@ -372,10 +374,15 @@ export class Game {
       prompt = `<kbd>E</kbd> ${shop.name} — ${shop.desc}`;
       if (this.input.interactPressed()) { this.openShop(shop); return; }
     }
-    const taxi = this._nearestVehicle(5, true);
+    const taxi = this._nearestVehicle(5, 'taxi');
     if (!prompt && taxi && this.missions.taxiAvailable()) {
       prompt = '<kbd>E</kbd> Taxi job — earn cash driving fares';
       if (this.input.interactPressed()) { this.missions.startTaxi(taxi); return; }
+    }
+    const van = this._nearestVehicle(5, 'van');
+    if (!prompt && van && !van.isMissionCar && this.missions.courierAvailable()) {
+      prompt = '<kbd>E</kbd> Courier job — deliver packages for cash';
+      if (this.input.interactPressed()) { this.missions.startCourier(van); return; }
     }
     if (!prompt) {
       const v = this._nearestVehicle(5.5);
@@ -386,12 +393,12 @@ export class Game {
     this.hud.setPrompt(prompt);
   }
 
-  _nearestVehicle(maxDist, taxiOnly = false) {
+  _nearestVehicle(maxDist, type = null) {
     let best = null, bd = maxDist;
     const list = [...this.vehicles, ...this.npcs.traffic, ...this.npcs.police];
     for (const v of list) {
       if (v === this.player.inVehicle) continue;
-      if (taxiOnly && v.type !== 'taxi') continue;
+      if (type && v.type !== type) continue;
       const d = Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z);
       if (d < bd) { bd = d; best = v; }
     }
@@ -784,6 +791,7 @@ export class Game {
     this.state.armor = this.player.armor;
     this.state.timeOfDay = this.hour;
     this.state.missionStage = this.missions.stage;
+    this.state.courierJob = this.missions.getCourierSaveState();
     this.store.state = this.state;
     const ok = this.store.save();
     if (!silent && ok) this.hud.toast('Game saved', 'good');
