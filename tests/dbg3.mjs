@@ -1,0 +1,17 @@
+import puppeteer from 'puppeteer-core';
+const browser = await puppeteer.launch({executablePath:'/usr/bin/chromium',headless:'new',args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page = await browser.newPage();
+await page.setViewport({width:800,height:600});
+page.on('pageerror', e=>console.log('PAGEERROR', e.message));
+await page.goto('http://127.0.0.1:12000/', {waitUntil:'networkidle2'});
+await page.waitForFunction(()=>window.__game && window.__game.city);
+await page.evaluate(()=>{localStorage.setItem('neoncity_settings_v1', JSON.stringify({quality:'low',shadows:false,volume:0,sensitivity:100,invertY:false,showFps:true})); location.reload();});
+await page.waitForFunction(()=>window.__game && window.__game.city, {timeout:60000});
+await page.evaluate(()=>document.getElementById('btn-new').click());
+await new Promise(r=>setTimeout(r,1000));
+const t0=Date.now(); const f0=await page.evaluate(()=>window.__game.renderer.info.render.frame);
+await new Promise(r=>setTimeout(r,5000));
+const f1=await page.evaluate(()=>window.__game.renderer.info.render.frame);
+console.log('frames in 5s:', f1-f0, '=> fps', (f1-f0)/5);
+console.log(await page.evaluate(()=>({calls:window.__game.renderer.info.render.calls,tris:window.__game.renderer.info.render.triangles,quality:window.__game.store.settings.quality})));
+await browser.close();

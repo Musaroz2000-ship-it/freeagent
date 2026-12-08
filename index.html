@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#07060f" />
+<meta name="description" content="NEON CITY — an open-world crime action game running in your browser." />
+<title>NEON CITY</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌆</text></svg>" />
+<link rel="stylesheet" href="./styles.css" />
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="hud-topleft">
+      <div class="stat-row"><div class="bar health"><div id="health-fill"></div></div></div>
+      <div class="stat-row"><div class="bar armor"><div id="armor-fill"></div></div></div>
+      <div id="money">$0</div>
+      <div id="wanted"></div>
+    </div>
+
+    <div id="hud-topright">
+      <div id="minimap-wrap"><canvas id="minimap" width="360" height="360"></canvas><div id="minimap-north">N</div></div>
+      <div id="clock"><span id="clock-time">18:00</span><span id="weather">CLEAR</span></div>
+      <div id="district">DOWNTOWN</div>
+    </div>
+
+    <div id="objective" class="hidden"><div class="obj-label">OBJECTIVE</div><div id="objective-text"></div></div>
+
+    <div id="hud-bottomright">
+      <div id="speedo" class="hidden"><span id="speed-value">0</span><span class="unit">KM/H</span><div id="gear">D</div></div>
+      <div id="weapon"><span id="weapon-name">FISTS</span><span id="ammo"></span></div>
+    </div>
+
+    <div id="prompt" class="hidden"></div>
+    <div id="toast-stack"></div>
+    <div id="dialog" class="hidden"><div id="dialog-speaker"></div><div id="dialog-text"></div><div id="dialog-hint">SPACE / TAP to continue</div></div>
+    <div id="crosshair" class="hidden"></div>
+    <div id="vignette"></div>
+    <div id="damage-flash"></div>
+    <div id="mission-banner" class="hidden"><div id="banner-title"></div><div id="banner-sub"></div></div>
+  </div>
+
+  <div id="mobile-controls" class="hidden">
+    <div id="joystick"><div id="joystick-stick"></div></div>
+    <div id="touch-buttons">
+      <button class="tbtn" id="btn-attack" aria-label="Attack">👊</button>
+      <button class="tbtn" id="btn-jump" aria-label="Jump">⤒</button>
+      <button class="tbtn" id="btn-interact" aria-label="Interact">E</button>
+      <button class="tbtn" id="btn-sprint" aria-label="Sprint">»</button>
+      <button class="tbtn small" id="btn-pause" aria-label="Pause">☰</button>
+    </div>
+  </div>
+
+  <div id="screen-loading" class="screen">
+    <div class="logo">NEON<span>CITY</span></div>
+    <div class="loadbar"><div id="loadbar-fill"></div></div>
+    <div id="loadstatus">Booting engine…</div>
+  </div>
+
+  <div id="screen-menu" class="screen hidden">
+    <div class="menu-bg"></div>
+    <div class="logo">NEON<span>CITY</span></div>
+    <div class="tagline">AN OPEN-WORLD CRIME SAGA</div>
+    <div class="menu-buttons">
+      <button class="mbtn" id="btn-continue">CONTINUE</button>
+      <button class="mbtn" id="btn-new">NEW GAME</button>
+      <button class="mbtn" id="btn-settings">SETTINGS</button>
+      <button class="mbtn" id="btn-credits">CREDITS</button>
+    </div>
+    <div class="menu-footer">WASD move · Mouse look · E interact · F enter/exit vehicle · Shift sprint · 1/2 weapons · M map · Esc pause</div>
+  </div>
+
+  <div id="screen-pause" class="screen hidden">
+    <div class="panel">
+      <h2>PAUSED</h2>
+      <button class="mbtn" id="btn-resume">RESUME</button>
+      <button class="mbtn" id="btn-save">SAVE GAME</button>
+      <button class="mbtn" id="btn-pause-settings">SETTINGS</button>
+      <button class="mbtn danger" id="btn-quit">QUIT TO MENU</button>
+    </div>
+  </div>
+
+  <div id="screen-settings" class="screen hidden">
+    <div class="panel wide">
+      <h2>SETTINGS</h2>
+      <div class="setting"><label>Graphics quality</label><select id="set-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
+      <div class="setting"><label>Shadows</label><input type="checkbox" id="set-shadows" /></div>
+      <div class="setting"><label>Master volume</label><input type="range" id="set-volume" min="0" max="100" value="70" /></div>
+      <div class="setting"><label>Mouse sensitivity</label><input type="range" id="set-sensitivity" min="20" max="300" value="100" /></div>
+      <div class="setting"><label>Invert Y axis</label><input type="checkbox" id="set-inverty" /></div>
+      <div class="setting"><label>Show FPS</label><input type="checkbox" id="set-fps" /></div>
+      <button class="mbtn" id="btn-settings-back">BACK</button>
+    </div>
+  </div>
+
+  <div id="screen-map" class="screen hidden">
+    <div class="panel map-panel">
+      <h2>CITY MAP</h2>
+      <canvas id="bigmap" width="720" height="720"></canvas>
+      <div class="map-legend"><span class="lg player"></span>You <span class="lg mission"></span>Objective <span class="lg shop"></span>Shop <span class="lg police"></span>Police</div>
+      <button class="mbtn" id="btn-map-close">CLOSE</button>
+    </div>
+  </div>
+
+  <div id="screen-inventory" class="screen hidden">
+    <div class="panel">
+      <h2>INVENTORY</h2>
+      <div id="inv-list"></div>
+      <div id="inv-clothes"></div>
+      <button class="mbtn" id="btn-inv-close">CLOSE</button>
+    </div>
+  </div>
+
+  <div id="screen-shop" class="screen hidden">
+    <div class="panel wide">
+      <h2 id="shop-title">SHOP</h2>
+      <div id="shop-money"></div>
+      <div id="shop-list"></div>
+      <button class="mbtn" id="btn-shop-close">LEAVE</button>
+    </div>
+  </div>
+
+  <div id="screen-gameover" class="screen hidden">
+    <div class="panel">
+      <h2 id="gameover-title">WASTED</h2>
+      <div id="gameover-sub"></div>
+      <button class="mbtn" id="btn-respawn">RESPAWN AT HOSPITAL</button>
+      <button class="mbtn" id="btn-gameover-menu">MAIN MENU</button>
+    </div>
+  </div>
+
+  <div id="screen-credits" class="screen hidden">
+    <div class="panel wide">
+      <h2>CREDITS</h2>
+      <p class="credits-text">
+        <b>NEON CITY</b> — an original open-world crime game built entirely in the browser.<br><br>
+        Engine: Three.js + WebGL · Procedural city, vehicles, characters and audio.<br>
+        No third-party art, music or trademarks were used. All assets are generated in code.<br><br>
+        Built by an autonomous AI development team.
+      </p>
+      <button class="mbtn" id="btn-credits-back">BACK</button>
+    </div>
+  </div>
+
+  <div id="fps" class="hidden"></div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
