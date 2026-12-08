@@ -12,6 +12,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     FREEAGENT_DATA_DIR=/data
 WORKDIR /app
+# bubblewrap is the isolation boundary for the local terminal: without it the
+# server disables command execution and points users at the cloud computer.
+# bwrap needs unprivileged user namespaces: the host must set
+# kernel.unprivileged_userns_clone=1 (Debian/Ubuntu) and the runtime must not
+# block clone(CLONE_NEWUSER) (Docker >= 20.10 allows it by default; older
+# runtimes need --security-opt seccomp=unconfined). The server probes this at
+# startup and reports the result in /api/health.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends bubblewrap \
+ && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY freeagent ./freeagent

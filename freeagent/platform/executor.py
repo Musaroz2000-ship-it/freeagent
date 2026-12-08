@@ -177,6 +177,7 @@ class TaskExecutionEngine:
             attempt += 1
             total_attempts += 1
             model = self.router.choose(spec.name, hints=spec.model_hints, exclude=tried_models)
+            decision = self.router.last_decision or {}
             task.status = TaskStatus.RUNNING
             self._publish(ORCHESTRATOR, spec.name, MessageKind.TASK, f"{task.title} (model={model}, attempt={attempt})", task.id)
             self._notify(
@@ -187,6 +188,8 @@ class TaskExecutionEngine:
                 agent=spec.name,
                 model=model,
                 attempt=attempt,
+                task_kind=decision.get("kind"),
+                reason=decision.get("summary"),
             )
 
             async with self.resources.slot():

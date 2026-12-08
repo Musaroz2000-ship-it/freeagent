@@ -1,4 +1,4 @@
-"""Process sandbox: allowlisted terminal commands with rlimits, plus preview servers."""
+"""Process sandbox: isolated terminal commands with rlimits, plus preview servers."""
 
 from __future__ import annotations
 
@@ -12,25 +12,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from ..isolation import (
+    IsolationBackend,
+    IsolationUnavailable,
+    _rlimit_preexec,
+    detect_isolation,
+)
 from .config import ServerConfig
 from .security import CommandPolicy, SecurityError
 
-try:  # POSIX only; the platform targets Linux servers
-    import resource
-except ImportError:  # pragma: no cover
-    resource = None  # type: ignore[assignment]
 
-
-def _rlimit_preexec(cpu_seconds: int = 30, memory_bytes: int = 1_500_000_000, file_bytes: int = 20_000_000):
-    def apply() -> None:  # runs in the child before exec
-        if resource is None:
-            return
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
-        resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (512, 512))
-
-    return apply
+class TerminalDisabled(RuntimeError):
+    """Local execution is refused because no sandbox is available."""
 
 
 @dataclass
@@ -56,22 +49,68 @@ class ExecResult:
 
 
 class TerminalSandbox:
-    """Runs allowlisted programs inside a project workspace, never through a shell."""
+    """Runs allowlisted programs inside a project workspace, never through a shell.
 
-    def __init__(self, config: ServerConfig) -> None:
+    The allowlist is defence in depth; the boundary is the namespace sandbox
+    from :mod:`freeagent.isolation`. Without a working sandbox the
+    terminal refuses to run anything instead of executing on the host.
+    """
+
+    def __init__(self, config: ServerConfig, *, isolation: IsolationBackend | None = None) -> None:
         self.config = config
+        self.isolation = isolation if isolation is not None else detect_isolation()
         self.policy = CommandPolicy(config.allowed_programs, config.denied_programs)
         self._lock = threading.Lock()
         self._procs: dict[str, subprocess.Popen] = {}
 
-    def _spawn(self, workspace: Path, command: str) -> subprocess.Popen:
+    @property
+    def enabled(self) -> bool:
+        return bool(self.config.terminal_enabled) and self.isolation.available
+
+    @property
+    def disabled_reason(self) -> str | None:
+        if not self.config.terminal_enabled:
+            return "the local terminal is disabled by FREEAGENT_TERMINAL=off"
+        if not self.isolation.available:
+            return (
+                "the local terminal is disabled: commands cannot be isolated from "
+                f"the Free-Ares process ({self.isolation.reason}). Install bubblewrap "
+                "and allow unprivileged user namespaces, or run commands on the "
+                "cloud computer (E2B/TaskCloud) instead."
+            )
+        return None
+
+    def describe(self) -> dict[str, Any]:
+        info = self.isolation.describe()
+        return {
+            **info,
+            "enabled": self.enabled,
+            "reason": self.disabled_reason,
+            "network": bool(self.config.terminal_network),
+        }
+
+    def _spawn(
+        self,
+        workspace: Path,
+        command: str,
+        *,
+        network: bool | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.Popen:
+        if not self.enabled:
+            raise TerminalDisabled(self.disabled_reason or "the local terminal is disabled")
         argv = self.policy.parse(command)
         self.policy.validate_paths(workspace, argv)
-        env = self.policy.safe_env(workspace)
-        return subprocess.Popen(
+        wrapped = self.isolation.wrap(
+            workspace,
             argv,
+            network=self.config.terminal_network if network is None else network,
+            extra_env=extra_env,
+        )
+        return subprocess.Popen(
+            wrapped,
             cwd=str(workspace),
-            env=env,
+            env=self.isolation.env(workspace),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -85,7 +124,9 @@ class TerminalSandbox:
         started = time.monotonic()
         try:
             proc = self._spawn(workspace, command)
-        except SecurityError as exc:
+        except TerminalDisabled as exc:
+            return ExecResult(command, [], None, "", 0.0, blocked=str(exc))
+        except (SecurityError, IsolationUnavailable) as exc:
             return ExecResult(command, [], None, "", 0.0, blocked=str(exc))
         except (OSError, subprocess.SubprocessError) as exc:
             return ExecResult(command, [], None, f"failed to start: {exc}", 0.0, blocked=str(exc))
@@ -126,7 +167,7 @@ class TerminalSandbox:
         started = time.monotonic()
         try:
             proc = self._spawn(workspace, command)
-        except (SecurityError, OSError, subprocess.SubprocessError) as exc:
+        except (TerminalDisabled, SecurityError, IsolationUnavailable, OSError, subprocess.SubprocessError) as exc:
             yield {"type": "error", "message": str(exc)}
             yield {"type": "exit", "exit_code": None}
             return
@@ -202,8 +243,50 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+_LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_DIRECTORY_FLAGS = {"--directory", "--dir", "-d"}
+_BIND_FLAGS = {"--bind", "--bind-address", "-b"}
+
+
+def _flag_value(argv: list[str], index: int, flag: str) -> str | None:
+    arg = argv[index]
+    if arg == flag:
+        return argv[index + 1] if index + 1 < len(argv) else ""
+    for prefix in (f"{flag}=",):
+        if arg.startswith(prefix):
+            return arg[len(prefix) :]
+    return None
+
+
+def _validate_preview_argv(argv: list[str], workspace: Path) -> None:
+    """A preview may only serve the project workspace, on loopback.
+
+    ``CommandPolicy.validate_paths`` only inspects absolute arguments, so a
+    relative ``--directory ../..`` would otherwise escape the project.
+    """
+    root = workspace.resolve()
+    for index in range(1, len(argv)):
+        for flag in _DIRECTORY_FLAGS:
+            value = _flag_value(argv, index, flag)
+            if value is None:
+                continue
+            candidate = Path(value)
+            target = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+            if target != root and root not in target.parents:
+                raise SecurityError("preview directory must stay inside the project workspace")
+        for flag in _BIND_FLAGS:
+            value = _flag_value(argv, index, flag)
+            if value is not None and value not in _LOOPBACK:
+                raise SecurityError("preview server must bind to loopback only")
+
+
 class PreviewManager:
-    """Starts a project's dev server on a private port and proxies to it."""
+    """Starts a project's dev server on a private port and proxies to it.
+
+    The server runs inside the same namespace sandbox as the terminal, so it
+    only sees the project workspace. Directory and bind arguments are validated
+    as well: a preview may never publish another part of the filesystem.
+    """
 
     def __init__(self, config: ServerConfig, terminal: TerminalSandbox) -> None:
         self.config = config
@@ -213,15 +296,23 @@ class PreviewManager:
 
     def start(self, project_id: str, workspace: Path, command: str | None = None) -> dict[str, Any]:
         self.stop(project_id)
+        if not self.terminal.enabled:
+            raise TerminalDisabled(self.terminal.disabled_reason or "the preview server is disabled")
         port = _free_port()
         cmd = command or f"python -m http.server {port} --bind 127.0.0.1 --directory ."
         argv = self.terminal.policy.parse(cmd)
-        env = self.terminal.policy.safe_env(workspace)
-        env["PORT"] = str(port)
-        proc = subprocess.Popen(
+        self.terminal.policy.validate_paths(workspace, argv)
+        _validate_preview_argv(argv, workspace)
+        wrapped = self.terminal.isolation.wrap(
+            workspace,
             argv,
+            network=True,
+            extra_env={"PORT": str(port)},
+        )
+        proc = subprocess.Popen(
+            wrapped,
             cwd=str(workspace),
-            env=env,
+            env=self.terminal.isolation.env(workspace),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,

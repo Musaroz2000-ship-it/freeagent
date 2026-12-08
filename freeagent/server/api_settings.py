@@ -9,6 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..ai.health import DEFAULT_LIMITS
+from ..ai.selection import TASK_KINDS, merge_weights, normalize_weights
 from ..platform import builtin_registry
 from .deps import Services, get_current_user, services
 
@@ -23,11 +25,30 @@ class SettingsUpdate(BaseModel):
     github_mode: str | None = None
     allow_catalog_fetch: bool | None = None
     theme: str | None = None
+    ai_weights: dict[str, Any] | None = None
+    provider_limits: dict[str, int] | None = None
+    circuit: dict[str, float] | None = None
+
+
+def _effective_weights(overrides: Any) -> dict[str, Any]:
+    try:
+        kinds, providers = normalize_weights(overrides or {})
+    except (TypeError, ValueError):
+        kinds, providers = {}, {}
+    merged_kinds, merged_providers = merge_weights(kinds, providers)
+    return {"kinds": merged_kinds, "providers": merged_providers}
 
 
 def _current(svc: Services) -> dict[str, Any]:
+    health = getattr(svc.runs, "health", None)
+    overrides = svc.db.get_setting("ai_weights") or {}
     return {
         "model_pin": svc.db.get_setting("model_pin"),
+        "ai_weights": overrides,
+        "effective_weights": _effective_weights(overrides),
+        "provider_limits": health.limits_config() if health is not None else {},
+        "circuit": health.circuit_config() if health is not None else {},
+        "task_kinds": list(TASK_KINDS),
         "critic": bool(svc.db.get_setting("critic", False)),
         "github_mode": getattr(svc.github, "mode", svc.config.github_mode),
         "allow_catalog_fetch": bool(svc.db.get_setting("allow_catalog_fetch", True)),
@@ -77,6 +98,58 @@ def update_settings(
         if body.theme not in ("dark", "light"):
             raise HTTPException(status_code=400, detail="theme must be dark or light")
         svc.db.set_setting("theme", body.theme)
+    if body.ai_weights is not None:
+        try:
+            kinds, providers = normalize_weights(body.ai_weights)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=f"ai_weights: {exc}") from None
+        svc.db.set_setting("ai_weights", {"kinds": kinds, "providers": providers})
+    if body.provider_limits is not None:
+        limits: dict[str, int] = {}
+        for provider, value in body.provider_limits.items():
+            if provider not in DEFAULT_LIMITS:
+                raise HTTPException(status_code=400, detail=f"unknown provider {provider!r}")
+            if float(value) != int(value):
+                raise HTTPException(status_code=400, detail=f"{provider} limit must be a whole number")
+            number = int(value)
+            if number < 0 or number > 100_000:
+                raise HTTPException(status_code=400, detail=f"{provider} limit must be between 0 and 100000")
+            if provider == "openrouter" and number < 1:
+                raise HTTPException(status_code=400, detail="OpenRouter needs at least 1 request per day")
+            limits[provider] = number
+        if svc.runs.health is not None:
+            svc.runs.health.configure(limits=limits)
+        svc.db.set_setting("provider_limits", limits)
+        if "openrouter" in limits:
+            svc.runs.quota.limit = limits["openrouter"]
+    if body.circuit is not None:
+        allowed = {"failure_threshold", "cooldown_s", "max_cooldown_s"}
+        unknown = set(body.circuit) - allowed
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"unknown circuit keys: {sorted(unknown)}")
+        threshold = float(body.circuit.get("failure_threshold", 3))
+        cooldown = float(body.circuit.get("cooldown_s", 60))
+        max_cooldown = float(body.circuit.get("max_cooldown_s", 900))
+        if not 1 <= threshold <= 20:
+            raise HTTPException(status_code=400, detail="failure_threshold must be between 1 and 20")
+        if not 5 <= cooldown <= 3600:
+            raise HTTPException(status_code=400, detail="cooldown_s must be between 5 and 3600")
+        if not cooldown <= max_cooldown <= 86400:
+            raise HTTPException(
+                status_code=400, detail="max_cooldown_s must be between cooldown_s and 86400"
+            )
+        config = {
+            "failure_threshold": int(threshold),
+            "cooldown_s": cooldown,
+            "max_cooldown_s": max_cooldown,
+        }
+        if svc.runs.health is not None:
+            svc.runs.health.configure(
+                failure_threshold=config["failure_threshold"],
+                cooldown_s=cooldown,
+                max_cooldown_s=max_cooldown,
+            )
+        svc.db.set_setting("circuit", config)
     return {"settings": _current(svc)}
 
 

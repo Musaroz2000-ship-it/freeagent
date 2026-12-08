@@ -213,7 +213,7 @@ export default function FileBrowser({ projectId, refreshKey = 0 }: { projectId: 
                 }
               }}
             >
-              <span>{node.type === 'dir' ? (open[node.path] ? '-' : '+') : '.'}</span>
+              <span>{node.type === 'dir' ? (open[node.path] ? '-' : '+') : node.type === 'symlink' ? '@' : '.'}</span>
               <span className="name">{node.name}</span>
             </button>
           ))}

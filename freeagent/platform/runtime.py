@@ -9,9 +9,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 
+from ..ai.client import ProviderError, is_switchable_error
+from ..ai.health import attach_health
+from ..ai.journal import attach_journal
 from ..mini.safety import redact
 from ..mini.tools import Workspace
-from .resources import ResourceManager
+from .resources import ResourceManager, attach_attempt_meter
 from .roles import AgentSpec
 from .task import RunCancelled, Task, TaskResult
 
@@ -47,6 +50,11 @@ class AgentRuntime:
         clock: Callable[[], float] = time.monotonic,
         transcript_dir: Path | str | None = None,
         cancel_event: Any = None,
+        journal: Any = None,
+        run_id: str | None = None,
+        failover: Callable[[str, tuple[str, ...], str, set[str]], str | None] | None = None,
+        max_failovers: int = 5,
+        health: Any = None,
     ) -> None:
         self.client_factory = client_factory
         self.workspace = workspace
@@ -55,6 +63,11 @@ class AgentRuntime:
         self._clock = clock
         self.transcript_dir = Path(transcript_dir) if transcript_dir else None
         self.cancel_event = cancel_event
+        self.journal = journal
+        self.run_id = run_id
+        self.failover = failover
+        self.max_failovers = max_failovers
+        self.health = health
         self._schemas = workspace.schemas()
 
     def _schemas_for(self, spec: AgentSpec) -> list[dict[str, Any]]:
@@ -105,6 +118,40 @@ class AgentRuntime:
             user += f"\n\n## Reviewer feedback to address\n{feedback}"
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
+    def _client_for(self, model: str, spec: AgentSpec, task: Task) -> tuple[Any, bool]:
+        client = self.client_factory(model)
+        metered = attach_attempt_meter(client, self.resources.record_attempt)
+        if self.journal is not None:
+            attach_journal(
+                client,
+                self.journal,
+                run_id=self.run_id,
+                task_id=task.id,
+                agent=spec.name,
+                role=task.role,
+                model=model,
+            )
+        if self.health is not None:
+            attach_health(client, self.health)
+        return client, metered
+
+    def _alternative(
+        self,
+        exc: Exception,
+        spec: AgentSpec,
+        model: str,
+        tried: set[str],
+        failovers: int,
+    ) -> str | None:
+        if self.failover is None or not is_switchable_error(exc):
+            return None
+        if failovers >= self.max_failovers:
+            return None
+        try:
+            return self.failover(spec.name, tuple(spec.model_hints), model, tried)
+        except Exception:
+            return None
+
     async def run(
         self,
         spec: AgentSpec,
@@ -115,7 +162,9 @@ class AgentRuntime:
         feedback: str = "",
     ) -> TaskResult:
         started = self._clock()
-        client = self.client_factory(model)
+        client, metered = self._client_for(model, spec, task)
+        tried: set[str] = {model}
+        failovers = 0
         messages = self._build_messages(spec, task, context, feedback)
         schemas = self._schemas_for(spec)
         allowed = {s["function"]["name"] for s in schemas}
@@ -132,8 +181,34 @@ class AgentRuntime:
                 if self.cancel_event is not None and self.cancel_event.is_set():
                     raise RunCancelled("run cancelled by user")
                 self.resources.check()
-                chat = await asyncio.to_thread(client.chat, messages, schemas)
+                while True:
+                    try:
+                        chat = await asyncio.to_thread(client.chat, messages, schemas)
+                        break
+                    except ProviderError as exc:
+                        alternative = self._alternative(exc, spec, model, tried, failovers)
+                        if alternative is None:
+                            raise
+                        tried.add(model)
+                        failovers += 1
+                        self._write(
+                            transcript,
+                            {
+                                "step": step,
+                                "failover": {
+                                    "from": model,
+                                    "to": alternative,
+                                    "error": redact(str(exc))[:300],
+                                },
+                            },
+                        )
+                        model = alternative
+                        client, metered = self._client_for(model, spec, task)
                 self.resources.record_request(cost_usd=chat.cost_usd)
+                if not metered:
+                    # Scripted test doubles cannot report retries; keep the
+                    # historical one-unit-per-chat accounting for them.
+                    self.resources.record_attempt()
                 steps += 1
                 cost += chat.cost_usd
 
@@ -165,7 +240,7 @@ class AgentRuntime:
                     output = parse_error or await self._execute(name, arguments, allowed)
                     if output.startswith("ERROR:"):
                         pass
-                    elif name in {"write_file", "edit_file", "github_write_file"}:
+                    elif name in {"write_file", "edit_file", "github_write_file", "cloud_write_file"}:
                         files.append(str(arguments.get("path", "")))
 
                     signature = f"{name}:{json.dumps(arguments, sort_keys=True)}"

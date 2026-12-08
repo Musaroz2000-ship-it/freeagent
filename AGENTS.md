@@ -28,8 +28,39 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
 ```
 
 ## Layout
+- `freeagent/safefs.py` — the only sanctioned way to read the local workspace:
+  `SafeRoot` walks path components with `dir_fd` + `O_NOFOLLOW`, refuses
+  absolute paths, `..` and `.git`, and never follows a symlink. Used by the git
+  tools (`read_entry`), verification checks, `cloud_sync` and the file tree.
 - `freeagent/models.py` — free-model registry, guard, credentials, LLM factory.
 - `freeagent/prompt.py` — core policy + loads `playbooks/*.md`.
+- `freeagent/ai/` — AI Router plumbing (stdlib-only). `journal.py` records one row
+  per model HTTP attempt in SQLite (`<data>/ai/journal.db`; CLI runs use
+  `<project>/.freeagent/ai/journal.db`). `client.py` defines `ChatClient` and the
+  OpenAI-compatible adapters (OpenRouter, Gemini, Groq, Cerebras, Mistral, Ollama);
+  `providers.py` maps a model id to its provider, base URL and key env, and
+  `build_client()` returns the matching adapter. `catalog.py` merges the static
+  allowlist with live listings (OpenRouter `/models`, local Ollama `/api/tags`)
+  and keeps Gemini/Groq/Cerebras/Mistral on the static list; caches are per
+  provider (`models-<provider>.json`) with stale-cache fallback.
+  `platform.router.ModelCatalog.load_platform()` builds the routing pool from it
+  (routable providers only, see `ROUTABLE_PROVIDERS`), falling back to the legacy
+  `models.json` cache and finally to `DEFAULT_MODEL`.
+  `providers.available_providers()` (30 s cache) is the readiness gate: a key for
+  remote providers, `models._ollama_up()` for local Ollama. `ModelRouter` only
+  picks ready providers; `next_alternative()` switches to another provider and
+  never returns a tried model. `runtime` catches a switchable `ProviderError`
+  (`is_switchable_error`: 401/403, 429, 5xx, 404, network, missing key) and
+  re-runs the same step on the new provider; 400/422 are user errors and are
+  never retried elsewhere. `default_client_factory` is `build_client`.
+  `ai/health.py` keeps a per-provider ledger (`<data>/ai/health.json`): daily
+  attempts/ok/failed, last error and success times, and a circuit breaker
+  (3 consecutive failures -> 60 s cooldown, doubling to 15 min). The router only
+  picks providers that are `allows()`-true, so quotas never mix and a broken
+  provider is skipped until its cooldown ends. `GET /api/models/providers` and
+  `freeagent doctor` show the ledger without keys.
+  Invariants: `assert_free_model` on every path, an adapter refuses ids of another
+  provider, secrets are redacted, tests use fake transports only.
 - `freeagent/agent.py` — builds `Agent`, runs `Conversation`, injects secrets.
 - `freeagent/cli.py` — argparse CLI (`run`, `mini`, `models`, `doctor`, `scaffold`)
   and a tiny `.env` loader.
@@ -39,7 +70,8 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
 - `freeagent/mini/github.py`, `gitlocal.py`, `github_tools.py` — GitHub REST + local
   git tools. Policy is `read` < `write` < `push` (`FREEAGENT_GITHUB_MODE` or
   `--github-mode`). Destructive actions need `confirm=true`; there is no delete tool.
-  The token goes to git via `GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` env, never argv.
+  The token never reaches a git process: pushes upload blobs/tree/commit/ref
+  through the Git Data API, so it stays in the server process.
   Tests use a fake REST transport and a local bare repo — no network needed.
 - `freeagent/platform/` — multi-agent orchestration engine. `orchestrator.py`
   wires `registry.py` (roles in `roles.py`), `planner.py`, `executor.py`,
@@ -61,6 +93,41 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
   Invariants: every path goes through `safe_join`; the terminal never uses a
   shell; secrets never leave the server (tests assert this); runs are cancelled
   and joined on shutdown.
+- `freeagent/isolation.py` — the security boundary for **every** command an
+  agent can run. `TerminalSandbox`, `PreviewManager`, `Workspace.run_command`
+  (the `run_command` tool of all platform roles) and `CommandCheck` (`cmd:`
+  acceptance) all go through `run_shell`/`run_argv`, which wrap the command in
+  bubblewrap (own mount/pid/ipc/uts namespaces, `--clearenv` with the
+  `SANDBOX_ENV` allowlist, no capabilities, read-only `/usr` `/etc` `/opt`,
+  only the project workspace writable). The allowlist in `CommandPolicy` and
+  `DENIED_COMMANDS` are defence in depth, **not** boundaries: `python3 -c`,
+  `find -exec` and `git -c alias.x=!cmd` run arbitrary code.
+  `detect_isolation()` probes the real layout; when it fails every path
+  returns a safe error (the HTTP terminal answers 503, tools return
+  `command not run: ...`, checks fail) and the cloud computer is the only way
+  to run commands. Never add an unsandboxed fallback: `tests/conftest.py`
+  patches `freeagent.isolation._cached` with `HostIsolation` for tests only.
+  `FREEAGENT_TERMINAL=off` disables the terminal, `FREEAGENT_TERMINAL_NETWORK=off`
+  unshares its network (previews force network on, they need loopback).
+  Agent `run_command` and `cmd:` checks keep network access off for checks and
+  on for tools (package installs); this is the remaining policy gap.
+  Local git commands (`mini/gitlocal.py`) also run in the sandbox, because
+  `.git/config` and `.gitattributes` can name hooks and filters; they always
+  pass `GIT_HARDENING` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`,
+  `credential.helper=`, `protocol.ext.allow=never`, `core.sshCommand=ssh`).
+  GitHub pushes never start a git process: `git_push`/`github_save_project`
+  upload blobs, tree, commit and ref through the Git Data API, so the token
+  stays in the server process. `LocalGit.push` accepts local remotes only.
+  Tracked files are read with `LocalGit.read_entry`: absolute paths, `.git`
+  and `..` are refused, every component is opened relative to the root dir fd
+  with `O_NOFOLLOW`, and a symlink is stored as git stores it (mode `120000`,
+  the link text as the blob) — a symlink never exposes its target's content.
+  `_api_push` reads every entry before the first request, so one unsafe path
+  aborts the push with nothing uploaded.
+  `freeagent run` uses `SandboxedTerminal` (`freeagent/agent.py`), a
+  `ToolExecutor` registered as `freeagent_terminal` that sends every command
+  through `run_shell`; the SDK's own executor never runs. `freeagent doctor`
+  prints the sandbox status.
 - `freeagent/cloud/` — cloud-computer integration with two interchangeable
   backends: TaskCloud (stdlib REST, default) and E2B (official `e2b` SDK,
   optional extra). `backends/` holds both adapters; `client.py` is the TaskCloud
@@ -131,10 +198,24 @@ cd web && npm run build     # tsc --noEmit && vite build -> freeagent/server/sta
 - `freeagent doctor --live` makes one real free-model request and exits 1 when
   models are unavailable (quota exhausted). Free-model 429s are rewritten by
   `friendly_http_error()` into an actionable, no-charge explanation.
+- AI Router panel is the `Models` page (`web/src/pages/Models.tsx`, route
+  `#/models`): tabs Providers / Models / Requests / History / Settings. It is
+  fed by `GET /api/models/providers` (health + quota + circuit),
+  `GET /api/models/stats?hours=24` (journal aggregates, failover switches),
+  `GET /api/models/history` (router reason joined with the task result),
+  `GET /api/models/weights`, and `POST /api/models/refresh` (listings only).
+  Selection weights, daily limits and circuit settings live in `/api/settings`
+  under `ai_weights`, `provider_limits`, `circuit`; `RunManager._apply_ai_settings()`
+  re-applies them on start. Per-project pins use
+  `PUT/DELETE /api/projects/{id}/model` and win over the global `model_pin`.
 - Deployment: `Dockerfile` (node build stage + python runtime) and
   `render.yaml` (free Docker web service). The app honours `PORT`.
 
 ## Web platform gotchas
+- `GET /api/models` lists only routable (OpenRouter) models; `?all=1` adds every
+  provider with a `routable` flag, and the response carries per-provider
+  `providers` sources. A pin from a non-routable provider fails with a clear
+  "cannot run yet" message instead of being sent to the wrong provider.
 - `GET /api/runs/{id}/events` is the SSE stream; recorded history is
   `GET /api/runs/{id}/log`. Do not mix them up in tests.
 - Long-but-silent commands: the timeout is enforced by a watchdog `threading.Timer`

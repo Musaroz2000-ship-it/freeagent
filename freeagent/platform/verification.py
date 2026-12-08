@@ -7,11 +7,12 @@ optionally asks a separate reviewer agent for a second opinion.
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
+from ..isolation import IsolationBackend, run_shell
+from ..safefs import FILE, SafePathError, SafeRoot
 from .task import Task, TaskResult
 
 Critic = Callable[[Task, TaskResult], Awaitable[tuple[bool, str]]]
@@ -54,7 +55,7 @@ class VerificationReport:
 class Check:
     name = "check"
 
-    def run(self, root: Path) -> CheckResult:  # pragma: no cover - interface
+    def run(self, root: Path, reported: Sequence[str] = ()) -> CheckResult:  # pragma: no cover - interface
         raise NotImplementedError
 
 
@@ -66,37 +67,52 @@ class FileExistsCheck(Check):
     def __post_init__(self) -> None:
         self.name = f"file:{self.path}" + (f":{self.contains}" if self.contains else "")
 
-    def run(self, root: Path) -> CheckResult:
-        target = root / self.path
-        if not target.is_file():
+    def run(self, root: Path, reported: Sequence[str] = ()) -> CheckResult:
+        try:
+            with SafeRoot(root) as fs:
+                if self.contains is None:
+                    ok = fs.kind(self.path) == FILE
+                    return CheckResult(self.name, ok, "present" if ok else "file is missing")
+                data = fs.read_bytes(self.path)
+        except SafePathError:
+            return CheckResult(self.name, False, "file is outside the workspace")
+        except (OSError, ValueError):
             return CheckResult(self.name, False, "file is missing")
-        if self.contains:
-            text = target.read_text(encoding="utf-8", errors="replace")
-            if self.contains not in text:
-                return CheckResult(self.name, False, f"missing expected text {self.contains!r}")
+        text = data.decode("utf-8", errors="replace")
+        if self.contains not in text:
+            return CheckResult(self.name, False, f"missing expected text {self.contains!r}")
         return CheckResult(self.name, True, "present")
 
 
 @dataclass
 class CommandCheck(Check):
+    """Runs a shell command inside the sandbox, never in the server process."""
+
     command: str
     expect_exit: int = 0
     contains: str | None = None
     timeout: float = 60.0
+    isolation: IsolationBackend | None = None
+    network: bool = False
 
     def __post_init__(self) -> None:
         self.name = f"cmd:{self.command[:40]}"
 
-    def run(self, root: Path) -> CheckResult:
-        try:
-            completed = subprocess.run(
-                self.command, shell=True, cwd=root, capture_output=True, text=True, timeout=self.timeout
-            )
-        except subprocess.TimeoutExpired:
+    def run(self, root: Path, reported: Sequence[str] = ()) -> CheckResult:
+        result = run_shell(
+            self.command,
+            root,
+            isolation=self.isolation,
+            timeout=self.timeout,
+            network=self.network,
+        )
+        if result.blocked:
+            return CheckResult(self.name, False, f"command not run: {result.blocked}")
+        if result.timed_out:
             return CheckResult(self.name, False, f"timed out after {self.timeout}s")
-        output = (completed.stdout or "") + (completed.stderr or "")
-        if completed.returncode != self.expect_exit:
-            return CheckResult(self.name, False, f"exit {completed.returncode}: {output.strip()[:200]}")
+        output = result.output
+        if result.exit_code != self.expect_exit:
+            return CheckResult(self.name, False, f"exit {result.exit_code}: {output.strip()[:200]}")
         if self.contains and self.contains not in output:
             return CheckResult(self.name, False, f"output lacks {self.contains!r}: {output.strip()[:200]}")
         return CheckResult(self.name, True, "ok")
@@ -110,14 +126,27 @@ class FileCountCheck(Check):
     def __post_init__(self) -> None:
         self.name = f"min-files:{self.minimum}{self.suffix}"
 
-    def run(self, root: Path) -> CheckResult:
-        files = [p for p in root.rglob(f"*{self.suffix}") if p.is_file() and ".freeagent" not in p.parts]
-        if len(files) < self.minimum:
-            return CheckResult(self.name, False, f"found {len(files)} < {self.minimum}")
-        return CheckResult(self.name, True, f"found {len(files)}")
+    def run(self, root: Path, reported: Sequence[str] = ()) -> CheckResult:
+        try:
+            with SafeRoot(root) as fs:
+                files = [
+                    entry
+                    for entry in fs.walk(skip_dirs=frozenset({".freeagent"}))
+                    if entry.kind == FILE and entry.path.endswith(self.suffix)
+                ]
+        except (SafePathError, OSError):
+            files = []
+        # Cloud work lives on the VM: its files are absolute paths reported by the agent.
+        remote = {f for f in reported if f.startswith("/") and f.endswith(self.suffix)}
+        total = len(files) + len(remote)
+        if total < self.minimum:
+            return CheckResult(self.name, False, f"found {total} < {self.minimum}")
+        return CheckResult(self.name, True, f"found {total}")
 
 
-def checks_from_acceptance(acceptance: list[str]) -> list[Check]:
+def checks_from_acceptance(
+    acceptance: list[str], *, isolation: IsolationBackend | None = None
+) -> list[Check]:
     """Parse a tiny DSL: ``file:<path>[:<text>]``, ``cmd:<command>``, ``min-files:<n>[:<suffix>]``."""
     checks: list[Check] = []
     for raw in acceptance:
@@ -129,7 +158,7 @@ def checks_from_acceptance(acceptance: list[str]) -> list[Check]:
             path, sep, contains = rest.partition(":")
             checks.append(FileExistsCheck(path, contains if sep else None))
         elif kind == "cmd" and rest:
-            checks.append(CommandCheck(rest))
+            checks.append(CommandCheck(rest, isolation=isolation))
         elif kind == "min-files" and rest:
             count, sep, suffix = rest.partition(":")
             try:
@@ -140,16 +169,24 @@ def checks_from_acceptance(acceptance: list[str]) -> list[Check]:
 
 
 class VerificationEngine:
-    def __init__(self, root: str | Path, *, critic: Critic | None = None) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        critic: Critic | None = None,
+        isolation: IsolationBackend | None = None,
+    ) -> None:
         self.root = Path(root).resolve()
         self.critic = critic
+        self.isolation = isolation
 
     def checks_for(self, task: Task) -> list[Check]:
-        return checks_from_acceptance(task.acceptance)
+        return checks_from_acceptance(task.acceptance, isolation=self.isolation)
 
     async def verify(self, task: Task, result: TaskResult) -> VerificationReport:
         checks = self.checks_for(task)
-        outcomes = [check.run(self.root) for check in checks]
+        reported = list(getattr(result, "files", ()) or ())
+        outcomes = [check.run(self.root, reported) for check in checks]
         notes = ""
         ok = all(outcome.ok for outcome in outcomes)
 

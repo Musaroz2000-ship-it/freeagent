@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ..safefs import DIR, FILE, SafePathError, SafeRoot
 from .backends import CloudBackend, TaskCloudBackend
 from .budget import CloudBudget
 from .client import ExecResult, TaskCloudClient
@@ -419,41 +420,42 @@ class CloudComputer:
     # -- workspace sync ---------------------------------------------------
 
     def sync_from_local(self, local_root: str | Path, *, remote_dir: str | None = None) -> dict[str, Any]:
-        sandbox = self.ensure_running()
-        root = Path(local_root).resolve()
         remote_root = safe_remote_path(remote_dir or self.config.app_dir)
-        files: list[Path] = []
-        for path in sorted(root.rglob("*")):
-            if not path.is_file():
-                continue
-            relative = path.relative_to(root)
-            if any(part in EXCLUDED_DIRS for part in relative.parts):
-                continue
-            if path.suffix in EXCLUDED_SUFFIXES:
-                continue
-            files.append(path)
-        uploaded = 0
-        total = 0
+        payload: list[tuple[str, bytes]] = []
         skipped: list[str] = []
-        for path in files:
-            if uploaded >= self.config.max_sync_files:
-                skipped.append(f"file limit {self.config.max_sync_files}")
-                break
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            if size > self.config.max_file_bytes:
-                skipped.append(f"{path.relative_to(root)} ({size} bytes)")
-                continue
-            if total + size > self.config.max_sync_bytes:
-                skipped.append(f"total size limit {self.config.max_sync_bytes}")
-                break
-            relative = path.relative_to(root).as_posix()
+        total = 0
+        with SafeRoot(local_root) as root:
+            for entry in root.walk(skip_dirs=EXCLUDED_DIRS):
+                if entry.kind == DIR:
+                    continue
+                if entry.kind != FILE:
+                    skipped.append(f"{entry.path} ({entry.kind})")
+                    continue
+                if Path(entry.path).suffix in EXCLUDED_SUFFIXES:
+                    continue
+                if len(payload) >= self.config.max_sync_files:
+                    skipped.append(f"file limit {self.config.max_sync_files}")
+                    break
+                try:
+                    data = root.read_bytes(entry.path)
+                except (SafePathError, OSError):
+                    skipped.append(f"{entry.path} (unreadable)")
+                    continue
+                if len(data) > self.config.max_file_bytes:
+                    skipped.append(f"{entry.path} ({len(data)} bytes)")
+                    continue
+                if total + len(data) > self.config.max_sync_bytes:
+                    skipped.append(f"total size limit {self.config.max_sync_bytes}")
+                    break
+                payload.append((entry.path, data))
+                total += len(data)
+        # Nothing leaves the machine until every file has been read safely.
+        sandbox = self.ensure_running()
+        uploaded = 0
+        for relative, data in payload:
             remote = safe_remote_path(posixpath.join(remote_root, relative))
-            self.backend.write_file(str(sandbox.get("id")), remote, path.read_bytes())
+            self.backend.write_file(str(sandbox.get("id")), remote, data)
             uploaded += 1
-            total += size
         self.budget.note_running(str(sandbox.get("id")))
         self._emit("cloud_sync", files=uploaded, bytes=total)
         return {

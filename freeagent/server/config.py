@@ -23,6 +23,13 @@ DENIED_PROGRAMS = (
 )
 
 
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off", "disabled"}
+
+
 @dataclass
 class ServerConfig:
     data_dir: Path
@@ -39,6 +46,11 @@ class ServerConfig:
     max_files_listed: int = 2000
     terminal_timeout: float = 60.0
     terminal_output_limit: int = 200_000
+    # Local command execution is only allowed inside a namespace sandbox.
+    # ``terminal_enabled`` turns it off explicitly; the sandbox probe can also
+    # disable it when the host cannot isolate commands.
+    terminal_enabled: bool = True
+    terminal_network: bool = True
     preview_ttl: float = 3600.0
     # engine defaults per run
     max_requests_per_run: int = 20
@@ -63,6 +75,8 @@ class ServerConfig:
             max_requests_per_run=int(os.environ.get("FREEAGENT_MAX_REQUESTS", "20")),
             max_seconds_per_run=float(os.environ.get("FREEAGENT_MAX_SECONDS", "900")),
             max_steps_per_task=int(os.environ.get("FREEAGENT_MAX_STEPS", "6")),
+            terminal_enabled=_env_flag("FREEAGENT_TERMINAL", default=True),
+            terminal_network=_env_flag("FREEAGENT_TERMINAL_NETWORK", default=True),
             admin_username=os.environ.get("FREEAGENT_ADMIN_USER", "admin"),
             admin_password=os.environ.get("FREEAGENT_ADMIN_PASSWORD"),
             github_mode=os.environ.get("FREEAGENT_GITHUB_MODE", "read"),

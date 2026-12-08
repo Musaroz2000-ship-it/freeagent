@@ -12,6 +12,7 @@ from importlib import resources
 from pathlib import Path
 
 from . import __version__
+from .isolation import default_isolation
 from .models import (
     FreeModelError,
     MissingCredentialError,
@@ -71,8 +72,10 @@ def _cmd_mini(args: argparse.Namespace) -> int:
     setup_logging(verbose=args.verbose)
     try:
         client = OpenRouterClient(model=args.model, temperature=args.temperature)
-        github = GitHubTools.from_env(args.workspace, mode=args.github_mode)
-        workspace = Workspace(args.workspace, github=github)
+        github = GitHubTools.from_env(
+            args.workspace, mode=args.github_mode, isolation=default_isolation()
+        )
+        workspace = Workspace(args.workspace, github=github, isolation=default_isolation())
         print(f"model: {client.model}")
         print(f"workspace: {workspace.root}")
         if github is None:
@@ -110,12 +113,14 @@ def _slug(text: str, limit: int = 40) -> str:
 def _cmd_orchestrate(args: argparse.Namespace) -> int:
     import asyncio
 
+    from .ai.providers import available_providers
     from .mini import GitHubTools
     from .platform import (
         Limits,
         LlmPlanner,
         ModelCatalog,
         ModelRouter,
+        ROUTABLE_PROVIDERS,
         Orchestrator,
         ProjectWorkspace,
         TemplatePlanner,
@@ -130,8 +135,10 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
         return 2
 
     project_dir = args.project or f"./projects/{_slug(goal)}"
-    github = GitHubTools.from_env(project_dir, mode=args.github_mode)
-    project = ProjectWorkspace(project_dir, github=github)
+    github = GitHubTools.from_env(
+        project_dir, mode=args.github_mode, isolation=default_isolation()
+    )
+    project = ProjectWorkspace(project_dir, github=github, isolation=default_isolation())
     limits = Limits(
         max_requests=args.max_requests,
         max_seconds=args.max_seconds,
@@ -139,8 +146,22 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
         max_steps_per_task=args.max_steps,
     )
     registry = builtin_registry()
-    catalog = ModelCatalog.load(project.cache_dir / "models.json")
-    router = ModelRouter(catalog, pin=args.model)
+    catalog = ModelCatalog.load_platform(project.cache_dir)
+    from .ai.health import ProviderHealth
+
+    health = ProviderHealth(project.internal_dir / "ai" / "health.json")
+    router = ModelRouter(
+        catalog,
+        pin=args.model,
+        providers=ROUTABLE_PROVIDERS,
+        availability=available_providers,
+        health=health,
+    )
+    journal = None
+    if not args.dry_run:
+        from .ai.journal import AIJournal
+
+        journal = AIJournal(project.internal_dir / "ai" / "journal.db")
     orchestrator = Orchestrator(
         project,
         registry=registry,
@@ -153,6 +174,8 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
             include_research=not args.no_research,
             include_security=not args.no_security,
         ),
+        journal=journal,
+        health=health,
     )
     if args.planner == "llm":
         orchestrator.planner = LlmPlanner(
@@ -163,7 +186,11 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
         )
     if args.critic:
         orchestrator.verifier.critic = make_llm_critic(
-            default_client_factory, router.choose("qa"), orchestrator.resources
+            default_client_factory,
+            router.choose("qa"),
+            orchestrator.resources,
+            failover=orchestrator.failover_model,
+            health=health,
         )
 
     tasks = orchestrator.plan(goal)
@@ -201,6 +228,8 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
     )
     print(f"state: {report.state_path}")
     print(f"memory: {report.memory_path}")
+    if journal is not None:
+        print(f"journal: {journal.path}")
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str))
     return 0 if report.ok else 1
@@ -249,6 +278,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     print(f"  git         {_which_version(['git', '--version'])}")
     print(f"  gh          {_which_version(['gh', '--version'])}")
     print(f"  node        {_which_version(['node', '--version'])}")
+    sandbox = default_isolation()
+    state = "available" if sandbox.available else f"UNAVAILABLE — {sandbox.reason}"
+    print(f"  sandbox     {sandbox.name} ({state})")
 
     print("\n  free providers:")
     ready = False
@@ -263,6 +295,27 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from .models import _ollama_up
 
     print(f"    ollama     {'reachable' if _ollama_up() else 'not running'}")
+
+    from .ai.health import ProviderHealth, limits_for
+    from .ai.providers import PROVIDERS, available_providers
+
+    ready_providers = available_providers()
+    health_file = Path(os.getenv("FREEAGENT_DATA_DIR") or "data") / "ai" / "health.json"
+    health = ProviderHealth(health_file if health_file.is_file() else None)
+    snapshot = health.snapshot()
+    print("\n  provider limits and health (no keys shown):")
+    for spec in PROVIDERS:
+        state = snapshot.get(spec.id, {})
+        limit = state.get("daily_limit", limits_for(spec.id).daily_requests)
+        source = state.get("limit_source", limits_for(spec.id).source)
+        used = state.get("attempts_today", 0)
+        quota = "unlimited" if not limit else f"{used}/{limit}"
+        circuit = " circuit=OPEN" if state.get("circuit_open") else ""
+        last_error = state.get("last_error_kind") or "-"
+        print(
+            f"    {spec.id:<10} ready={'yes' if spec.id in ready_providers else 'no ':<3} "
+            f"quota={quota:<10} source={source:<8} last_error={last_error:<14}{circuit}"
+        )
 
     live_ok: bool | None = None
     if getattr(args, "live", False):

@@ -318,3 +318,23 @@ def test_verification_marks_missing_criteria_as_unverified(tmp_path):
     assert report.ok and report.unverified
     assert "unverified" in report.summary()
     assert report.to_dict()["unverified"] is True
+
+
+def test_file_exists_check_cannot_read_outside_the_workspace(tmp_path):
+    (tmp_path / "app.py").write_text("hello\n", encoding="utf-8")
+    (tmp_path / "passwd").symlink_to("/etc/passwd")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "environ").symlink_to("/proc/self/environ")
+    (tmp_path / "inside").symlink_to(tmp_path / "app.py")
+
+    assert FileExistsCheck("app.py").run(tmp_path).ok
+    assert FileExistsCheck("app.py", "hello").run(tmp_path).ok
+
+    for bad in ("/etc/passwd", "../../etc/passwd", "/proc/self/environ", ".git/config"):
+        result = FileExistsCheck(bad, "root:").run(tmp_path)
+        assert not result.ok, bad
+        assert result.detail == "file is outside the workspace", bad
+
+    for link in ("passwd", "sub/environ", "inside"):
+        assert not FileExistsCheck(link, "hello").run(tmp_path).ok, link
+        assert not FileExistsCheck(link).run(tmp_path).ok, link

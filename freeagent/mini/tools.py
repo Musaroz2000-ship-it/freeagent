@@ -1,18 +1,20 @@
-"""Sandboxed file and command tools used by the mini agent loop.
+"""File and command tools used by the mini agent loop.
 
 Every path is resolved inside a single workspace root; anything that escapes it
-is rejected. Child processes run with the workspace as cwd, a timeout, a
-destructive-command denylist, and credentials stripped from the environment.
+is rejected. Commands run through the shared namespace sandbox
+(:mod:`freeagent.isolation`): a bubblewrap process with only the project
+workspace mounted, a cleared allowlist environment and no host access. When no
+sandbox is available the tool refuses to run the command -- there is no
+unsandboxed fallback.
 """
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .safety import scrubbed_env
+from ..isolation import IsolationBackend, run_shell
 
 MAX_OUTPUT_CHARS = 8000
 DENIED_COMMANDS = ("sudo ", "rm -rf /", "mkfs", "shutdown", "reboot", "dd if=", ":(){", "chmod -R 777 /")
@@ -46,6 +48,8 @@ class Workspace:
         max_output: int = MAX_OUTPUT_CHARS,
         github: Any = None,
         cloud: Any = None,
+        isolation: IsolationBackend | None = None,
+        network: bool = True,
     ):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
@@ -53,6 +57,8 @@ class Workspace:
         self.max_output = max_output
         self.github = github
         self.cloud = cloud
+        self.isolation = isolation
+        self.network = network
 
     def resolve(self, path: str) -> Path:
         target = (self.root / str(path)).resolve()
@@ -108,20 +114,21 @@ class Workspace:
         for denied in DENIED_COMMANDS:
             if denied in lowered:
                 raise ToolError(f"command rejected by denylist: {denied!r}")
-        try:
-            completed = subprocess.run(
-                command,
-                shell=True,
-                cwd=self.root,
-                capture_output=True,
-                text=True,
-                timeout=timeout or self.command_timeout,
-                env=scrubbed_env(),
-            )
-        except subprocess.TimeoutExpired:
-            return f"exit=timeout after {timeout or self.command_timeout}s"
+        limit = timeout or self.command_timeout
+        result = run_shell(
+            command,
+            self.root,
+            isolation=self.isolation,
+            timeout=limit,
+            network=self.network,
+            max_output=self.max_output,
+        )
+        if result.blocked:
+            raise ToolError(f"command not run: {result.blocked}")
+        if result.timed_out:
+            return f"exit=timeout after {limit}s"
         return _truncate(
-            f"exit={completed.returncode}\nstdout:\n{completed.stdout}\nstderr:\n{completed.stderr}",
+            f"exit={result.exit_code}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}",
             self.max_output,
         )
 

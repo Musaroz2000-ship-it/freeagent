@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from ..safefs import DIR, SYMLINK, SafePathError, SafeRoot
 from .deps import Services, get_current_user, services
 from .security import SecurityError, safe_join
 
@@ -65,15 +66,16 @@ def tree(project_id: str, depth: int = 3, user: dict = Depends(get_current_user)
     root = _workspace(svc, project_id, user)
     limit = svc.config.max_files_listed
     counter = {"n": 0, "truncated": False}
+    max_depth = max(1, min(depth, 6))
 
-    def walk(directory: Path, level: int) -> list[dict[str, Any]]:
-        if level > max(1, min(depth, 6)):
+    def walk(fs: SafeRoot, relative: str, level: int) -> list[dict[str, Any]]:
+        if level > max_depth:
+            return []
+        try:
+            entries = fs.list_dir(relative)
+        except (OSError, SafePathError):
             return []
         items: list[dict[str, Any]] = []
-        try:
-            entries = sorted(directory.iterdir(), key=lambda p: (p.is_file(), p.name.lower()))
-        except OSError:
-            return items
         for entry in entries:
             if entry.name in HIDDEN or entry.name.startswith("."):
                 continue
@@ -81,20 +83,20 @@ def tree(project_id: str, depth: int = 3, user: dict = Depends(get_current_user)
                 counter["truncated"] = True
                 break
             counter["n"] += 1
-            relative = entry.relative_to(root).as_posix()
-            if entry.is_dir():
+            path = f"{relative}/{entry.name}" if relative else entry.name
+            if entry.kind == DIR:
                 items.append(
-                    {"name": entry.name, "path": relative, "type": "dir", "children": walk(entry, level + 1)}
+                    {"name": entry.name, "path": path, "type": "dir", "children": walk(fs, path, level + 1)}
                 )
+            elif entry.kind == SYMLINK:
+                # A link is listed as itself; its target is never resolved or read.
+                items.append({"name": entry.name, "path": path, "type": "symlink"})
             else:
-                try:
-                    size = entry.stat().st_size
-                except OSError:
-                    size = 0
-                items.append({"name": entry.name, "path": relative, "type": "file", "size": size})
+                items.append({"name": entry.name, "path": path, "type": "file", "size": entry.size})
         return items
 
-    return {"tree": walk(root, 1), "truncated": counter["truncated"]}
+    with SafeRoot(root) as fs:
+        return {"tree": walk(fs, "", 1), "truncated": counter["truncated"]}
 
 
 @router.get("/file")

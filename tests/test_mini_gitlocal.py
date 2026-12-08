@@ -81,7 +81,7 @@ def test_push_to_local_bare_remote(repo, bare_remote):
     repo.commit("c1")
     repo.set_remote_url(str(bare_remote))
 
-    output = repo.push(auth=False)
+    output = repo.push()
 
     assert "pushed main" in output
     log = subprocess.run(
@@ -90,8 +90,8 @@ def test_push_to_local_bare_remote(repo, bare_remote):
     assert "c1" in log
 
 
-def test_push_with_auth_without_token_fails(tmp_path):
-    git = LocalGit(tmp_path, token="")
+def test_push_to_a_github_remote_is_refused(tmp_path):
+    git = LocalGit(tmp_path, token="ghp_secret")
     git.init()
     (tmp_path / "a.txt").write_text("x\n")
     git.add_all()
@@ -99,7 +99,7 @@ def test_push_with_auth_without_token_fails(tmp_path):
     git.set_remote_url("https://github.com/example/nope.git")
     with pytest.raises(GitError) as excinfo:
         git.push()
-    assert "GITHUB_TOKEN is not set" in str(excinfo.value)
+    assert "GitHub API" in str(excinfo.value)
 
 
 def test_scrub_removes_explicit_token(tmp_path):
@@ -107,23 +107,91 @@ def test_scrub_removes_explicit_token(tmp_path):
     assert "ghp_explicit_secret_123456" not in git.scrub("token=ghp_explicit_secret_123456")
 
 
-def test_token_is_not_passed_on_the_command_line(repo, bare_remote, monkeypatch):
-    seen = {}
-    original_run = subprocess.run
+def test_git_never_spawns_a_process_outside_the_sandbox(repo, bare_remote, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("gitlocal must not call subprocess.run")
 
-    def spy(command, *args, **kwargs):
-        seen["command"] = command
-        seen["env"] = kwargs.get("env") or {}
-        return original_run(command, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "run", forbidden)
     git = LocalGit(repo.root, token="ghp_cli_leak_check_98765")
     git.init()
     (repo.root / "a.txt").write_text("x\n")
     git.add_all()
     git.commit("c1")
     git.set_remote_url(str(bare_remote))
-    git.push()
 
-    assert "ghp_cli_leak_check_98765" not in " ".join(seen["command"])
-    assert "GIT_CONFIG_VALUE_0" in seen["env"]
+    assert "pushed main" in git.push()
+    assert "ghp_cli_leak_check_98765" not in git.status()
+
+
+def test_read_entry_returns_regular_file_contents(repo):
+    mode, data = repo.read_entry("a.txt")
+    assert mode == "100644"
+    assert data == b"hello\n"
+
+
+def test_read_entry_marks_an_executable(repo):
+    script = repo.root / "run.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    mode, data = repo.read_entry("run.sh", "100755")
+    assert mode == "100755"
+    assert data == b"#!/bin/sh\n"
+
+
+def test_read_entry_stores_a_symlink_as_its_target_text(repo):
+    (repo.root / "link").symlink_to("/etc/passwd")
+    mode, data = repo.read_entry("link")
+    assert mode == "120000"
+    assert data == b"/etc/passwd"
+    assert b"root:" not in data
+
+
+def test_read_entry_refuses_absolute_paths(repo):
+    with pytest.raises(GitError, match="not a relative path"):
+        repo.read_entry("/etc/passwd")
+
+
+def test_read_entry_refuses_parent_traversal(repo):
+    with pytest.raises(GitError, match="unsafe path component"):
+        repo.read_entry("../secret.txt")
+    with pytest.raises(GitError, match="unsafe path component"):
+        repo.read_entry("sub/../../secret.txt")
+
+
+def test_read_entry_refuses_a_symlinked_parent_directory(repo, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("S3CRET\n")
+    (repo.root / "sub").symlink_to(outside)
+    with pytest.raises(GitError, match="refusing to read"):
+        repo.read_entry("sub/secret.txt")
+
+
+def test_read_entry_refuses_a_parent_directory_symlink_to_dotdot(repo):
+    (repo.root / "up").symlink_to("..")
+    with pytest.raises(GitError, match="refusing to read"):
+        repo.read_entry("up/secret.txt")
+
+
+def test_read_entry_refuses_the_git_directory(repo):
+    with pytest.raises(GitError, match=".git is not project content"):
+        repo.read_entry(".git/config")
+
+
+def test_read_entry_refuses_a_file_swapped_for_a_symlink(repo, monkeypatch):
+    import os
+    import stat
+
+    (repo.root / "notes.txt").write_text("mine\n")
+    (repo.root / "notes.txt").unlink()
+    (repo.root / "notes.txt").symlink_to("/etc/passwd")
+
+    real_lstat = os.lstat
+
+    def lying_lstat(path, *, dir_fd=None):
+        info = real_lstat(path, dir_fd=dir_fd)
+        return os.stat_result((stat.S_IFREG | 0o644, *tuple(info)[1:]))
+
+    monkeypatch.setattr(os, "lstat", lying_lstat)
+    with pytest.raises(GitError, match="refusing to read"):
+        repo.read_entry("notes.txt")

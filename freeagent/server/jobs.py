@@ -14,6 +14,7 @@ from ..platform import (
     Limits,
     ModelCatalog,
     ModelRouter,
+    ROUTABLE_PROVIDERS,
     Orchestrator,
     ProjectWorkspace,
     RecoveryPolicy,
@@ -22,6 +23,9 @@ from ..platform import (
     default_client_factory,
     make_llm_critic,
 )
+from ..ai.journal import AIJournal
+from ..ai.health import ProviderHealth
+from ..ai.providers import available_providers
 from ..platform.quota import DailyQuota
 from ..platform.task import RunCancelled
 from .config import ServerConfig
@@ -98,6 +102,9 @@ class RunManager:
         client_factory: Callable[[str], Any] | None = None,
         cloud: Any = None,
         quota: DailyQuota | None = None,
+        journal: AIJournal | None = None,
+        health: ProviderHealth | None = None,
+        isolation: Any = None,
     ) -> None:
         self.db = db
         self.config = config
@@ -105,11 +112,33 @@ class RunManager:
         self.client_factory = client_factory
         self.cloud = cloud
         self.quota = quota or DailyQuota(config.data_dir / "quota.json")
+        self.journal = journal or AIJournal(config.data_dir / "ai" / "journal.db")
+        self.health = health or ProviderHealth(config.data_dir / "ai" / "health.json")
+        self.isolation = isolation
+        self._apply_ai_settings()
         self._jobs: dict[str, RunJob] = {}
         self._global = asyncio.Semaphore(max(1, config.max_global_runs))
         self._project_sems: dict[str, asyncio.Semaphore] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self.recover()
+
+    def _apply_ai_settings(self) -> None:
+        """Apply saved limits, circuit and quota settings after a restart."""
+        limits = self.db.get_setting("provider_limits")
+        circuit = self.db.get_setting("circuit")
+        try:
+            if isinstance(limits, dict) and limits:
+                self.health.configure(limits={str(k): int(v) for k, v in limits.items()})
+                if "openrouter" in limits:
+                    self.quota.limit = int(limits["openrouter"])
+            if isinstance(circuit, dict) and circuit:
+                self.health.configure(
+                    failure_threshold=circuit.get("failure_threshold"),
+                    cooldown_s=circuit.get("cooldown_s"),
+                    max_cooldown_s=circuit.get("max_cooldown_s"),
+                )
+        except (TypeError, ValueError):
+            pass
 
     # -- recovery -------------------------------------------------------
 
@@ -253,6 +282,10 @@ class RunManager:
         for job in jobs:
             if job.thread is not None:
                 job.thread.join(max(0.0, deadline - time.monotonic()))
+        try:
+            self.journal.close()
+        except Exception:
+            pass
 
     def stop_all_for_project(self, project_id: str) -> int:
         stopped = 0
@@ -318,7 +351,9 @@ class RunManager:
 
         try:
             github_tools = GitHubTools.from_env(
-                workspace, mode=self.db.get_setting("github_mode", cfg.github_mode)
+                workspace,
+                mode=self.db.get_setting("github_mode", cfg.github_mode),
+                isolation=self.isolation,
             )
         except Exception:
             github_tools = None
@@ -328,7 +363,9 @@ class RunManager:
                 cloud_tools = self.cloud.tools_for(job.project_id, workspace, on_event=emit)
             except Exception:
                 cloud_tools = None
-        project = ProjectWorkspace(workspace, github=github_tools, cloud=cloud_tools)
+        project = ProjectWorkspace(
+            workspace, github=github_tools, cloud=cloud_tools, isolation=self.isolation
+        )
 
         limits = Limits(
             max_requests=int(overrides.get("max_requests", cfg.max_requests_per_run)),
@@ -337,9 +374,16 @@ class RunManager:
             max_steps_per_task=int(overrides.get("max_steps", cfg.max_steps_per_task)),
         )
         registry = builtin_registry()
-        catalog = ModelCatalog.load(project.cache_dir / "models.json")
-        pin = self.db.get_setting("model_pin") or None
-        router = ModelRouter(catalog, pin=pin)
+        catalog = ModelCatalog.load_platform(project.cache_dir)
+        pin = self._project_pin(job.project_id) or self.db.get_setting("model_pin") or None
+        router = ModelRouter(
+            catalog,
+            pin=pin,
+            providers=ROUTABLE_PROVIDERS,
+            availability=available_providers,
+            health=self.health,
+            weights=self.db.get_setting("ai_weights") or None,
+        )
         factory = self.client_factory or default_client_factory
         planner = TemplatePlanner(
             registry=registry,
@@ -358,12 +402,30 @@ class RunManager:
             on_event=emit,
             cancel_event=job.cancel_event,
             quota=self.quota,
+            journal=self.journal,
+            run_id=job.run_id,
+            health=self.health,
         )
         if self.db.get_setting("critic", False):
             orchestrator.verifier.critic = make_llm_critic(
-                factory, router.choose("qa"), orchestrator.resources
+                factory,
+                router.choose("qa"),
+                orchestrator.resources,
+                failover=orchestrator.failover_model,
+                health=self.health,
             )
         return orchestrator
+
+    def _project_pin(self, project_id: str) -> str | None:
+        row = self.db.fetchone("SELECT config FROM projects WHERE id = ?", (project_id,))
+        if not row or not row.get("config"):
+            return None
+        try:
+            config = json.loads(row["config"])
+        except (TypeError, json.JSONDecodeError):
+            return None
+        value = config.get("model_pin") if isinstance(config, dict) else None
+        return str(value) if value else None
 
     # -- events ---------------------------------------------------------
 

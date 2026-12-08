@@ -272,6 +272,50 @@ class GitHubClient:
         )
         return {"full_name": data.get("full_name"), "private": data.get("private"), "default_branch": data.get("default_branch")}
 
+    # -- git data (push through the API, no local git process) -------------
+
+    def ref_sha(self, repo: str, branch: str) -> str | None:
+        try:
+            data = self.request("GET", f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(branch)}")
+        except GitHubNotFound:
+            return None
+        return (data.get("object") or {}).get("sha")
+
+    def create_blob(self, repo: str, content: bytes) -> str:
+        self._require_write(f"uploading a blob to {repo}")
+        data = self.request(
+            "POST",
+            f"/repos/{repo}/git/blobs",
+            body={"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"},
+        )
+        return data["sha"]
+
+    def create_tree(self, repo: str, entries: list[dict[str, Any]]) -> str:
+        self._require_write(f"writing a tree to {repo}")
+        data = self.request("POST", f"/repos/{repo}/git/trees", body={"tree": entries})
+        return data["sha"]
+
+    def create_commit(self, repo: str, message: str, tree: str, parents: list[str]) -> str:
+        self._require_write(f"creating a commit in {repo}")
+        data = self.request(
+            "POST",
+            f"/repos/{repo}/git/commits",
+            body={"message": message, "tree": tree, "parents": parents},
+        )
+        return data["sha"]
+
+    def update_ref(self, repo: str, branch: str, sha: str, *, force: bool = False) -> None:
+        self._require_write(f"updating {branch}")
+        self.request(
+            "PATCH",
+            f"/repos/{repo}/git/refs/heads/{urllib.parse.quote(branch)}",
+            body={"sha": sha, "force": force},
+        )
+
+    def create_ref(self, repo: str, branch: str, sha: str) -> None:
+        self._require_write(f"creating {branch}")
+        self.request("POST", f"/repos/{repo}/git/refs", body={"ref": f"refs/heads/{branch}", "sha": sha})
+
     def create_branch(self, repo: str, branch: str, *, from_branch: str | None = None) -> dict[str, Any]:
         self._require_write(f"creating branch {branch}")
         source = from_branch or self.default_branch(repo)

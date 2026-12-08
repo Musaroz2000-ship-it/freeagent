@@ -31,12 +31,22 @@ class GitHubTools:
         self.policy = policy or client.policy
 
     @classmethod
-    def from_env(cls, workspace_root: str | os.PathLike, *, mode: str | None = None) -> "GitHubTools | None":
+    def from_env(
+        cls,
+        workspace_root: str | os.PathLike,
+        *,
+        mode: str | None = None,
+        isolation: Any = None,
+    ) -> "GitHubTools | None":
         token = os.getenv("GITHUB_TOKEN", "")
         if not token:
             return None
         policy = GitHubPolicy((mode or os.getenv("FREEAGENT_GITHUB_MODE", "read")).strip().lower())
-        return cls(GitHubClient(token=token, policy=policy), LocalGit(workspace_root, token=token), policy=policy)
+        return cls(
+            GitHubClient(token=token, policy=policy),
+            LocalGit(workspace_root, token=token, isolation=isolation),
+            policy=policy,
+        )
 
     @staticmethod
     def names() -> frozenset[str]:
@@ -182,8 +192,8 @@ class GitHubTools:
             ),
             tool(
                 "github_save_project",
-                "Save the workspace as a GitHub repository: init git, commit, push. "
-                "Creates the repository if it does not exist. Requires confirm=true.",
+                "Save the workspace as a GitHub repository: init git, commit, upload via the "
+                "GitHub API. Creates the repository if it does not exist. Requires confirm=true.",
                 {
                     "repo": {"type": "string", "description": "owner/name or bare name for a new repo"},
                     "message": {"type": "string"},
@@ -319,8 +329,42 @@ class GitHubTools:
         self._require_push()
         if not confirm:
             return "ERROR: pushing to GitHub needs confirm=true; nothing was pushed"
+        if not self.git.is_repo or not self.git.has_commits():
+            raise GitError("nothing to push: commit your work first (github_save_project does it for you)")
         self.git.set_remote(repo)
-        return self.git.push(branch=branch, force=force)
+        return self._api_push(repo, branch, self.git.head_message() or "push from Free-Ares", force=force)
+
+    def _api_push(
+        self, repo: str, branch: str | None, message: str, *, force: bool = False
+    ) -> str:
+        """Upload the tracked tree with the GitHub Git Data API.
+
+        No git process ever sees the token, and nothing runs on the host.
+        """
+        target = branch or self.git.current_branch()
+        entries = self.git.tree_entries()
+        if not entries:
+            raise GitError("nothing to push: the repository has no files")
+        payload: list[tuple[str, str, bytes]] = []
+        for mode, path in entries:
+            if mode == "160000":
+                continue
+            git_mode, data = self.git.read_entry(path, mode)
+            payload.append((git_mode, path, data))
+        # Read every file before the first request: an unsafe path stops the push
+        # before any blob leaves the machine.
+        tree: list[dict[str, Any]] = []
+        for git_mode, path, data in payload:
+            sha = self.client.create_blob(repo, data)
+            tree.append({"path": path, "mode": git_mode, "type": "blob", "sha": sha})
+        tree_sha = self.client.create_tree(repo, tree)
+        parent = self.client.ref_sha(repo, target)
+        commit = self.client.create_commit(repo, message, tree_sha, [parent] if parent else [])
+        if parent is None:
+            self.client.create_ref(repo, target, commit)
+        else:
+            self.client.update_ref(repo, target, commit, force=force)
+        return f"pushed {target} to {repo} via the GitHub API ({commit[:8]})"
 
     def _tool_github_save_project(
         self,
@@ -358,5 +402,5 @@ class GitHubTools:
                 raise
             committed = "nothing to commit (pushing existing history)"
         self.git.set_remote(full)
-        pushed = self.git.push(branch=branch)
+        pushed = self._api_push(full, branch, message)
         return f"{committed}; {pushed}; repository: https://github.com/{full}"

@@ -108,3 +108,23 @@ def test_projects_do_not_share_files(server):
 def test_unknown_project_returns_404(server):
     assert server.get("/api/projects/p-missing/tree").status_code == 404
     assert server.get("/api/projects/p-missing/file", params={"path": "x"}).status_code == 404
+
+
+def test_tree_does_not_follow_symlinked_directories(server):
+    project_id = make_project(server)
+    workspace = server.app.state.services.projects.workspace_dir(project_id)
+    (workspace / "note.txt").write_text("x")
+    (workspace / "etc").symlink_to("/etc")
+    (workspace / "passwd").symlink_to("/etc/passwd")
+
+    response = server.get(f"/api/projects/{project_id}/tree")
+    tree = response.json()["tree"]
+    by_name = {item["name"]: item for item in tree}
+
+    assert by_name["etc"]["type"] == "symlink"
+    assert "children" not in by_name["etc"]
+    assert by_name["passwd"]["type"] == "symlink"
+    assert "children" not in by_name["passwd"]
+    assert by_name["note.txt"]["type"] == "file"
+    assert not any(item["path"].startswith("etc/") for item in tree)
+    assert "alternatives" not in response.text

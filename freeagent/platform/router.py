@@ -8,9 +8,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from ..models import assert_free_model, refresh_openrouter_free
+from ..ai.selection import classify_task, normalize_weights, rank_models
+from ..models import assert_free_model, is_free_model, refresh_openrouter_free
 
 DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+
+# Providers with a working adapter. Availability (keys, local daemon) is checked
+# separately by ModelRouter so a provider is only chosen when it can answer.
+ROUTABLE_PROVIDERS: tuple[str, ...] = (
+    "openrouter",
+    "google",
+    "groq",
+    "cerebras",
+    "mistral",
+    "ollama",
+)
 
 
 @dataclass(frozen=True)
@@ -18,9 +30,15 @@ class ModelInfo:
     id: str
     context: int = 0
     tools: bool = True
+    provider: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "context": self.context, "tools": self.tools}
+        return {
+            "id": self.id,
+            "context": self.context,
+            "tools": self.tools,
+            "provider": self.provider,
+        }
 
 
 class ModelCatalog:
@@ -70,6 +88,54 @@ class ModelCatalog:
                 pass
         return catalog
 
+    @classmethod
+    def from_unified(
+        cls,
+        unified: Any,
+        *,
+        providers: Iterable[str] | None = None,
+        require_tools: bool = True,
+    ) -> "ModelCatalog":
+        """Build the routing pool from a :class:`freeagent.ai.UnifiedCatalog`."""
+        from ..ai.providers import remote_model_id
+
+        models: list[ModelInfo] = []
+        for entry in unified.free(require_tools=require_tools):
+            if providers is not None and entry.provider not in providers:
+                continue
+            model_id = entry.id
+            if entry.provider == "openrouter":
+                # The platform speaks OpenRouter's native ids; the allowlist
+                # entry openrouter/openrouter/free becomes openrouter/free.
+                native = remote_model_id(entry.id)
+                if is_free_model(native):
+                    model_id = native
+            models.append(ModelInfo(model_id, entry.context, entry.tools, provider=entry.provider))
+        return cls(models)
+
+    @classmethod
+    def load_platform(
+        cls,
+        cache_dir: str | Path | None = None,
+        *,
+        providers: Iterable[str] | None = ROUTABLE_PROVIDERS,
+        allow_fetch: bool = True,
+        ttl: float = 24 * 3600,
+    ) -> "ModelCatalog":
+        """Unified provider catalogs, with the legacy cache as a safety net."""
+        try:
+            from ..ai.catalog import UnifiedCatalog
+
+            unified = UnifiedCatalog.load(cache_dir, ttl=ttl, allow_fetch=allow_fetch)
+            catalog = cls.from_unified(unified, providers=providers)
+            if len(catalog):
+                return catalog
+        except Exception:
+            pass
+        legacy = Path(cache_dir) / "models.json" if cache_dir else None
+        fetcher = None if allow_fetch else (lambda: [])
+        return cls.load(legacy, ttl=ttl, fetcher=fetcher)
+
     def add(self, model: ModelInfo) -> None:
         self._models[model.id] = model
 
@@ -96,7 +162,7 @@ class ModelCatalog:
 
 
 class ModelRouter:
-    """Picks a free model for a role, honouring hints and observed failures."""
+    """Picks the best free model for a task, with an explainable ranking."""
 
     def __init__(
         self,
@@ -105,24 +171,160 @@ class ModelRouter:
         default: str = DEFAULT_MODEL,
         fallbacks: Iterable[str] = (),
         pin: str | None = None,
+        providers: Iterable[str] | None = None,
+        availability: Callable[[], set[str]] | None = None,
+        health: Any = None,
+        weights: Mapping[str, Any] | None = None,
     ) -> None:
         self.catalog = catalog
+        self.providers = tuple(providers) if providers is not None else None
+        self.availability = availability
+        self.health = health
         self.default = default
         self.pin = pin
         self.fallbacks = tuple(fallbacks)
         self._failures: dict[str, int] = {}
         self._successes: dict[str, int] = {}
         self._chosen: dict[str, int] = {}
+        self.last_decision: dict[str, Any] | None = None
+        self.weights: dict[str, dict[str, float]] | None = None
+        self.affinity: dict[str, dict[str, float]] | None = None
+        if weights:
+            try:
+                self.weights, self.affinity = normalize_weights(weights)
+            except (TypeError, ValueError):
+                self.weights, self.affinity = None, None
 
-    def _available(self, *, exclude: set[str], require_tools: bool) -> list[ModelInfo]:
-        candidates = [m for m in self.catalog.free(require_tools=require_tools) if m.id not in exclude]
-        if not candidates:
-            candidates = [
-                ModelInfo(id=m, tools=True)
-                for m in (self.default, *self.fallbacks)
-                if m not in exclude
+    # -- filtering ------------------------------------------------------
+
+    def _reject_reason(
+        self,
+        model: ModelInfo,
+        *,
+        exclude: set[str],
+        require_tools: bool,
+        avoid_provider: str | None,
+        ready: set[str] | None,
+    ) -> str | None:
+        try:
+            assert_free_model(model.id)
+        except Exception:
+            return "not a free model"
+        if require_tools and not model.tools:
+            return "no tool calling"
+        if model.id in exclude:
+            return "already tried in this chain"
+        provider = model.provider
+        if provider is None:
+            return None
+        if avoid_provider is not None and provider == avoid_provider:
+            return f"avoiding failed provider {provider!r}"
+        if self.providers is not None and provider not in self.providers:
+            return f"provider {provider!r} has no adapter"
+        if ready is not None and provider not in ready:
+            return f"provider {provider!r} is not configured"
+        if self.health is not None and not self.health.allows(provider):
+            return f"provider {provider!r} is {self.health.reason(provider) or 'unavailable'}"
+        return None
+
+    def _audit(
+        self,
+        *,
+        exclude: set[str],
+        require_tools: bool,
+        avoid_provider: str | None,
+        floor: bool,
+    ) -> tuple[list[ModelInfo], list[dict[str, Any]], bool, set[str] | None]:
+        ready = self.availability() if self.availability is not None else None
+        accepted: list[ModelInfo] = []
+        rejected: list[dict[str, Any]] = []
+        for model in self.catalog.models():
+            reason = self._reject_reason(
+                model,
+                exclude=exclude,
+                require_tools=require_tools,
+                avoid_provider=avoid_provider,
+                ready=ready,
+            )
+            if reason:
+                rejected.append(
+                    {"model": model.id, "provider": model.provider, "rejected": reason}
+                )
+            else:
+                accepted.append(model)
+        fallback = False
+        if not accepted and floor:
+            accepted = [
+                ModelInfo(id=name, tools=True)
+                for name in (self.default, *self.fallbacks)
+                if name not in exclude
             ]
-        return candidates
+            fallback = bool(accepted)
+        return accepted, rejected, fallback, ready
+
+    # -- selection ------------------------------------------------------
+
+    def _decide(
+        self,
+        role: str,
+        *,
+        kind: str | None = None,
+        hints: Iterable[str] = (),
+        exclude: Iterable[str] = (),
+        require_tools: bool = True,
+        avoid_provider: str | None = None,
+        floor: bool = True,
+    ) -> dict[str, Any]:
+        hint_tuple = tuple(hints)
+        task_kind = kind or classify_task(role, hints=hint_tuple)
+        accepted, rejected, fallback, ready = self._audit(
+            exclude=set(exclude),
+            require_tools=require_tools,
+            avoid_provider=avoid_provider,
+            floor=floor,
+        )
+        ranked = rank_models(
+            accepted,
+            kind=task_kind,
+            hints=hint_tuple,
+            health=self.health,
+            failures=self._failures,
+            successes=self._successes,
+            weights=self.weights,
+            affinity=self.affinity,
+        )
+        chosen = ranked[0].model.id if ranked else None
+        return {
+            "role": role,
+            "kind": task_kind,
+            "chosen": chosen,
+            "pinned": bool(self.pin),
+            "fallback": fallback,
+            "pin": self.pin,
+            "policy": "free-only",
+            "weights_override": bool(self.weights),
+            "providers": list(self.providers) if self.providers is not None else None,
+            "ready_providers": sorted(ready) if ready is not None else None,
+            "candidates": [item.to_dict() for item in ranked],
+            "rejected": rejected,
+            "summary": self._summary(ranked, task_kind, fallback),
+        }
+
+    def _summary(self, ranked: list[Any], kind: str, fallback: bool) -> str:
+        if not ranked:
+            return "no candidate passed the free/availability/tools filters"
+        best = ranked[0]
+        parts = f"{best.model.id} scores {best.score:.1f} for {kind}"
+        if best.reasons:
+            parts += " (" + ", ".join(best.reasons) + ")"
+        if fallback:
+            parts += "; no catalog candidate passed the filters, using the built-in default"
+        if len(ranked) > 1:
+            runner = ranked[1]
+            parts += f"; runner-up {runner.model.id} scores {runner.score:.1f}"
+            if runner.reasons:
+                parts += " (" + ", ".join(runner.reasons) + ")"
+        return parts
 
     def choose(
         self,
@@ -131,29 +333,120 @@ class ModelRouter:
         hints: Iterable[str] = (),
         exclude: Iterable[str] = (),
         require_tools: bool = True,
+        avoid_provider: str | None = None,
+        floor: bool = True,
+        kind: str | None = None,
     ) -> str:
         if self.pin:
             assert_free_model(self.pin)
+            self._check_pin(self.pin)
             self._chosen[self.pin] = self._chosen.get(self.pin, 0) + 1
+            decision = self._decide(
+                role, kind=kind, hints=hints, exclude=exclude, require_tools=require_tools
+            )
+            decision["chosen"] = self.pin
+            decision["pinned"] = True
+            decision["summary"] = f"model {self.pin!r} is pinned by the user"
+            self.last_decision = decision
             return self.pin
 
-        exclude_set = set(exclude)
-        candidates = self._available(exclude=exclude_set, require_tools=require_tools)
-        if not candidates:
+        decision = self._decide(
+            role,
+            kind=kind,
+            hints=hints,
+            exclude=exclude,
+            require_tools=require_tools,
+            avoid_provider=avoid_provider,
+            floor=floor,
+        )
+        chosen = decision["chosen"]
+        if not chosen:
             raise LookupError(f"no free model available for role {role!r}")
-
-        hint_list = [h.lower() for h in hints]
-
-        def rank(model: ModelInfo) -> tuple[int, int, int, str]:
-            lowered = model.id.lower()
-            hint_rank = next((i for i, h in enumerate(hint_list) if h in lowered), len(hint_list))
-            failures = self._failures.get(model.id, 0)
-            return (failures, hint_rank, -model.context, model.id)
-
-        chosen = sorted(candidates, key=rank)[0].id
         assert_free_model(chosen)
         self._chosen[chosen] = self._chosen.get(chosen, 0) + 1
+        self.last_decision = decision
         return chosen
+
+    def explain(
+        self,
+        role: str,
+        *,
+        kind: str | None = None,
+        hints: Iterable[str] = (),
+        exclude: Iterable[str] = (),
+        require_tools: bool = True,
+    ) -> dict[str, Any]:
+        """The ranking that ``choose`` would use, without recording a choice."""
+        decision = self._decide(
+            role,
+            kind=kind,
+            hints=hints,
+            exclude=exclude,
+            require_tools=require_tools,
+        )
+        if self.pin:
+            decision["chosen"] = self.pin
+            decision["pinned"] = True
+            decision["summary"] = f"model {self.pin!r} is pinned by the user"
+        return decision
+
+    def next_alternative(
+        self,
+        role: str,
+        *,
+        failed_model: str,
+        tried: Iterable[str] = (),
+        hints: Iterable[str] = (),
+        require_tools: bool = True,
+    ) -> str | None:
+        """Another free model from a *different* provider, or None.
+
+        ``tried`` and the failed model are never returned again, so one recovery
+        chain cannot loop on the same model.
+        """
+        from ..ai.providers import provider_id_for
+
+        try:
+            failed_provider: str | None = provider_id_for(failed_model)
+        except Exception:
+            failed_provider = None
+        exclude = set(tried) | {failed_model}
+        try:
+            return self.choose(
+                role,
+                hints=hints,
+                exclude=exclude,
+                require_tools=require_tools,
+                avoid_provider=failed_provider,
+                floor=False,
+            )
+        except LookupError:
+            return None
+
+    def _check_pin(self, model_id: str) -> None:
+        if self.providers is None:
+            return
+        provider = None
+        info = self.catalog.get(model_id)
+        if info is not None:
+            provider = info.provider
+        if provider is None:
+            from ..ai.providers import provider_id_for
+
+            try:
+                provider = provider_id_for(model_id)
+            except Exception:
+                return
+        if provider not in self.providers:
+            raise LookupError(
+                f"model {model_id!r} belongs to provider {provider!r}, which cannot run yet; "
+                f"pick a model from {sorted(self.providers)} or clear the pin"
+            )
+        if self.availability is not None and provider not in self.availability():
+            raise LookupError(
+                f"model {model_id!r} needs provider {provider!r}, which is not configured right now; "
+                f"set its key (or start Ollama) and retry, or clear the pin"
+            )
 
     def record_failure(self, model_id: str) -> None:
         self._failures[model_id] = self._failures.get(model_id, 0) + 1
@@ -167,4 +460,6 @@ class ModelRouter:
             "failures": dict(self._failures),
             "successes": dict(self._successes),
             "catalog_size": len(self.catalog),
+            "providers": list(self.providers) if self.providers is not None else None,
+            "last_decision": self.last_decision,
         }

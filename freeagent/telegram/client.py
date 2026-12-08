@@ -90,7 +90,10 @@ class TelegramClient:
     def _http_transport(
         self, method: str, url: str, headers: dict[str, str], body: bytes | None
     ) -> tuple[int, Mapping[str, str], bytes]:
-        request = urllib.request.Request(url, data=body, headers=headers, method=method)
+        # `method` is the Telegram method name (or "GET" for file downloads), never
+        # an HTTP verb: api.telegram.org answers anything but GET/POST with 400.
+        verb = "POST" if body is not None else "GET"
+        request = urllib.request.Request(url, data=body, headers=headers, method=verb)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 return response.status, dict(response.headers), response.read()
@@ -139,7 +142,14 @@ class TelegramClient:
             payload["reply_markup"] = reply_markup
         if reply_to_message_id:
             payload["reply_to_message_id"] = reply_to_message_id
-        return self.call("sendMessage", payload) or {}
+        try:
+            return self.call("sendMessage", payload) or {}
+        except TelegramError as exc:
+            # The quoted message may be gone (deleted, too old); the answer still matters.
+            if reply_to_message_id and "replied" in str(exc).lower():
+                payload.pop("reply_to_message_id", None)
+                return self.call("sendMessage", payload) or {}
+            raise
 
     def edit_message_text(
         self,

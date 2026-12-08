@@ -284,6 +284,14 @@ html[data-theme='light'] .editor-area pre { background: #f7f9ff; color: #1b2540;
   .table th:nth-child(n + 4), .table td:nth-child(n + 4) { display: none; }
 }
 
+/* ---------- model control panel ---------- */
+.panel-table { min-width: 660px; }
+.panel-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.num-input { width: 92px; }
+@media (max-width: 560px) {
+  .panel-table th:nth-child(n + 4), .panel-table td:nth-child(n + 4) { display: table-cell; }
+}
+
 /* ---------- history ---------- */
 .history { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
 .history-item {

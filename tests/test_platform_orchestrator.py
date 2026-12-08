@@ -97,6 +97,84 @@ def test_llm_planner_falls_back_when_model_returns_junk(tmp_path):
 
 # --- full run --------------------------------------------------------------
 
+class FakeCloud:
+    """Stands in for CloudTools: records calls, touches no VM."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict]] = []
+
+    def names(self):
+        return frozenset({"cloud_write_file", "cloud_exec"})
+
+    def handles(self, name):
+        return name in self.names()
+
+    def schemas(self):
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "cloud_write_file",
+                    "description": "Write a text file on the cloud VM.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                        "required": ["path", "content"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cloud_exec",
+                    "description": "Run a shell command on the cloud VM.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"command": {"type": "string"}},
+                        "required": ["command"],
+                    },
+                },
+            },
+        ]
+
+    def dispatch(self, name, arguments):
+        self.calls.append((name, arguments))
+        if name == "cloud_exec":
+            return "exit=0\n5"
+        return f"wrote {arguments.get('path')}"
+
+
+def cloud_script(role, step, messages):
+    if role == "backend":
+        if step == 0:
+            return ("tool", "cloud_write_file", {"path": "/home/user/app/hello.py", "content": "print(2 + 3)\n"})
+        if step == 1:
+            return ("tool", "cloud_exec", {"command": "python3 /home/user/app/hello.py"})
+        return ("final", "hello.py written on the VM; python3 prints 5")
+    return ("final", "checked")
+
+
+def test_cloud_file_writes_land_in_the_task_report(tmp_path):
+    cloud = FakeCloud()
+    project = ProjectWorkspace(tmp_path / "cloudproj", cloud=cloud)
+    orchestrator = Orchestrator(
+        project,
+        catalog=CATALOG,
+        limits=Limits(max_requests=12, max_concurrency=1, max_seconds=60, max_steps_per_task=4),
+        client_factory=build_factory(cloud_script),
+        planner=TemplatePlanner(registry=builtin_registry(), include_research=False, include_security=False),
+        recovery=RecoveryPolicy(max_attempts=1),
+        use_catalog_cache=False,
+    )
+    report = asyncio.run(orchestrator.execute("put hello.py on the VM and run it"))
+    assert report.ok
+    backend = next(item for item in report.results if item["agent"] == "backend")
+    assert backend["ok"]
+    assert backend["files"] == ["/home/user/app/hello.py"]
+    assert [name for name, _ in cloud.calls] == ["cloud_write_file", "cloud_exec"]
+    assert not (tmp_path / "cloudproj" / "hello.py").exists()
+
+
 def test_full_multi_agent_run_produces_verified_project(tmp_path):
     orchestrator = build(tmp_path, full_script)
 

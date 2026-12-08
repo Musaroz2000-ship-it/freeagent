@@ -72,7 +72,13 @@ export type RunEvent = {
 
 export type Message = { id: number; role: string; body: string; created_at: number }
 
-export type TreeNode = { name: string; path: string; type: 'file' | 'dir'; size?: number; children?: TreeNode[] }
+export type TreeNode = {
+  name: string
+  path: string
+  type: 'file' | 'dir' | 'symlink'
+  size?: number
+  children?: TreeNode[]
+}
 
 export type Agent = {
   name: string
@@ -93,7 +99,86 @@ export type Agent = {
   }
 }
 
-export type ModelInfo = { id: string; context: number; tools: boolean }
+export type ModelInfo = {
+  id: string
+  context: number
+  tools: boolean
+  provider?: string
+  ready?: boolean
+  routable?: boolean
+}
+
+export type ProviderHealthState = {
+  provider: string
+  day: string
+  attempts_today: number
+  ok_today: number
+  failed_today: number
+  daily_limit: number
+  remaining: number | null
+  limit_source: string
+  consecutive_failures: number
+  last_error: string | null
+  last_error_kind: string | null
+  last_error_at: number | null
+  last_success_at: number | null
+  circuit_open: boolean
+  cooldown_remaining_s: number
+  total_attempts: number
+  total_failed: number
+  latency_ms_avg: number | null
+  latency_ms_last: number | null
+  ready?: boolean
+  routable?: boolean
+}
+
+export type ProvidersResponse = {
+  providers: Record<string, ProviderHealthState>
+  ready_providers: string[]
+  routable_providers: string[]
+  policy: string
+}
+
+export type ModelStats = {
+  hours: number
+  attempts: number
+  ok: number
+  failed: number
+  success_rate: number | null
+  latency_ms: { avg: number | null; p50: number | null; p95: number | null }
+  failovers: number
+  by_provider: Record<string, { attempts: number; ok: number; failed: number; latency_ms_avg: number | null }>
+  by_model: {
+    model: string
+    provider: string
+    attempts: number
+    ok: number
+    failed: number
+    latency_ms_avg: number | null
+    last_used: number
+  }[]
+  error_kinds: Record<string, number>
+}
+
+export type SelectionHistoryItem = {
+  run_id: string
+  project_id: string
+  goal: string
+  task_id: string
+  title?: string | null
+  role?: string | null
+  kind?: string | null
+  model?: string | null
+  reason?: string | null
+  attempt?: number | null
+  at: number
+  ok: boolean | null
+}
+
+export type AiWeights = {
+  kinds: Record<string, { context: number; latency: number }>
+  providers: Record<string, Record<string, number>>
+}
 export type Settings = {
   model_pin: string | null
   critic: boolean
@@ -102,4 +187,9 @@ export type Settings = {
   theme: string
   github_configured: boolean
   limits: Record<string, number>
+  ai_weights?: unknown
+  effective_weights?: AiWeights
+  provider_limits?: Record<string, number>
+  circuit?: { failure_threshold: number; cooldown_s: number; max_cooldown_s: number }
+  task_kinds?: string[]
 }

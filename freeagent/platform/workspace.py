@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..isolation import IsolationBackend
 from ..mini.tools import ToolError, Workspace
 
 INTERNAL_DIR = ".freeagent"
@@ -17,12 +18,19 @@ INTERNAL_DIR = ".freeagent"
 
 class ProjectWorkspace:
     def __init__(
-        self, root: str | Path, *, name: str | None = None, github: Any = None, cloud: Any = None
+        self,
+        root: str | Path,
+        *,
+        name: str | None = None,
+        github: Any = None,
+        cloud: Any = None,
+        isolation: IsolationBackend | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         self.name = name or self.root.name
         self.github = github
         self.cloud = cloud
+        self.isolation = isolation
         self.root.mkdir(parents=True, exist_ok=True)
         self.internal_dir.mkdir(parents=True, exist_ok=True)
 
@@ -60,7 +68,9 @@ class ProjectWorkspace:
 
     def tool_workspace(self) -> Workspace:
         """The mini ``Workspace`` every agent uses to read/write/run."""
-        return Workspace(self.root, github=self.github, cloud=self.cloud)
+        return Workspace(
+            self.root, github=self.github, cloud=self.cloud, isolation=self.isolation
+        )
 
     def write(self, relative: str, content: str) -> Path:
         target = self.resolve(relative)

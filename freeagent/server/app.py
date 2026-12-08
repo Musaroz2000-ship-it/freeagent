@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ..cloud import CloudService
 from .api_auth import router as auth_router
+from .api_chat import router as chat_router
 from .api_cloud import router as cloud_router
 from .api_files import router as files_router
 from .api_github import GitHubService, router as github_router
@@ -24,6 +25,7 @@ from .api_terminal import router as terminal_router
 from .config import ServerConfig
 from .db import Database
 from .deps import Services, ensure_admin
+from ..isolation import IsolationBackend
 from .jobs import RunManager
 from .projects import ProjectManager
 from .sandbox import PreviewManager, TerminalSandbox
@@ -50,6 +52,7 @@ def create_app(
     client_factory: Callable[[str], Any] | None = None,
     start_runner: bool = True,
     cloud: CloudService | None = None,
+    isolation: IsolationBackend | None = None,
 ) -> FastAPI:
     cfg = config or ServerConfig.from_env()
     cfg.ensure_dirs()
@@ -57,8 +60,15 @@ def create_app(
     db = Database(cfg.db_path)
     projects = ProjectManager(db, cfg)
     cloud_service = cloud if cloud is not None else CloudService(cfg.data_dir)
-    runs = RunManager(db, cfg, projects, client_factory=client_factory, cloud=cloud_service)
-    terminal = TerminalSandbox(cfg)
+    terminal = TerminalSandbox(cfg, isolation=isolation)
+    runs = RunManager(
+        db,
+        cfg,
+        projects,
+        client_factory=client_factory,
+        cloud=cloud_service,
+        isolation=terminal.isolation,
+    )
     preview = PreviewManager(cfg, terminal)
     github = GitHubService(
         token=os.environ.get("GITHUB_TOKEN") or None,
@@ -92,6 +102,7 @@ def create_app(
 
     for router in (
         auth_router,
+        chat_router,
         projects_router,
         plan_router,
         files_router,
@@ -131,6 +142,7 @@ def create_app(
             "cloud_configured": bool(getattr(cloud_service, "enabled", False)),
             "cloud_provider": getattr(cloud_service, "provider", None),
             "daily_requests": runs.quota.summary(),
+            "terminal": terminal.describe(),
         }
 
     if (cfg.static_dir / "assets").is_dir():

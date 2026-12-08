@@ -54,7 +54,17 @@ export function stream(
     body: options.body ? JSON.stringify(options.body) : undefined,
   })
     .then(async (response) => {
-      if (!response.ok || !response.body) throw new Error(`stream failed: ${response.status}`)
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => '')
+        let message = `stream failed: ${response.status}`
+        try {
+          const detail = text ? (JSON.parse(text) as { detail?: unknown }).detail : undefined
+          if (typeof detail === 'string') message = detail
+        } catch {
+          // keep the status message when the body is not JSON
+        }
+        throw new Error(message)
+      }
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''

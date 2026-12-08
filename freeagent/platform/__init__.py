@@ -10,7 +10,7 @@ from .recovery import RecoveryAction, RecoveryPolicy
 from .registry import AgentRegistry
 from .resources import Limits, ResourceManager
 from .roles import BUILTIN_ROLES, AgentSpec, builtin_registry
-from .router import ModelCatalog, ModelInfo, ModelRouter
+from .router import ROUTABLE_PROVIDERS, ModelCatalog, ModelInfo, ModelRouter
 from .runtime import AgentRuntime
 from .state import StateStore
 from .task import (
@@ -59,6 +59,7 @@ __all__ = [
     "ModelCatalog",
     "ModelInfo",
     "ModelRouter",
+    "ROUTABLE_PROVIDERS",
     "Orchestrator",
     "PlanError",
     "Planner",

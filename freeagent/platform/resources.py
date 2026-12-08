@@ -29,6 +29,26 @@ class Limits:
         }
 
 
+def attach_attempt_meter(client: Any, on_attempt: Callable[[], None]) -> bool:
+    """Count every model HTTP attempt the client makes.
+
+    Returns False for clients that cannot report attempts (scripted test
+    doubles), so the caller can fall back to one unit per completed chat.
+    """
+    add = getattr(client, "add_observer", None)
+    if not callable(add):
+        return False
+
+    def observer(_event: dict[str, Any]) -> None:
+        on_attempt()
+
+    try:
+        add(observer)
+    except Exception:
+        return False
+    return True
+
+
 class ResourceManager:
     """Counts every model request and stops a run before it overspends."""
 
@@ -44,12 +64,17 @@ class ResourceManager:
         self._clock = clock
         self._started = self._clock()
         self._requests = 0
+        self._attempts = 0
         self._cost = 0.0
         self._semaphore = asyncio.Semaphore(max(1, self.limits.max_concurrency))
 
     @property
     def requests(self) -> int:
         return self._requests
+
+    @property
+    def attempts(self) -> int:
+        return self._attempts
 
     @property
     def cost_usd(self) -> float:
@@ -81,14 +106,24 @@ class ResourceManager:
             yield
 
     def record_request(self, *, cost_usd: float = 0.0) -> None:
+        """One completed chat call, for the run-level request budget."""
         self._requests += 1
         self._cost += max(0.0, float(cost_usd or 0.0))
+
+    def record_attempt(self) -> None:
+        """One HTTP attempt against the provider, for the daily quota.
+
+        Retries and 429s count too: the provider bills the free daily limit per
+        request it receives, not per successful answer.
+        """
+        self._attempts += 1
         if self.quota is not None:
             self.quota.consume()
 
     def snapshot(self) -> dict[str, Any]:
         return {
             "requests": self._requests,
+            "attempts": self._attempts,
             "cost_usd": round(self._cost, 6),
             "elapsed_s": round(self.elapsed(), 3),
             "limits": self.limits.to_dict(),

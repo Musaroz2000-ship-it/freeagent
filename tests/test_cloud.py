@@ -369,3 +369,73 @@ def test_service_uses_one_computer_per_project(tmp_path):
     second = service.for_project("p1", tmp_path / "p1")
     assert first is second
     assert service.tools_for("p1", tmp_path / "p1") is not None
+
+
+def _sync_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "ok.txt").write_text("fine\n")
+    return workspace
+
+
+def test_sync_skips_symlinks_and_never_reads_the_target(tmp_path):
+    fake = FakeTaskCloud()
+    computer = make_computer(tmp_path, fake)
+    workspace = _sync_workspace(tmp_path)
+    (workspace / "passwd").symlink_to("/etc/passwd")
+    (workspace / "environ").symlink_to("/proc/self/environ")
+
+    summary = computer.sync_from_local(workspace)
+
+    assert summary["files"] == 1
+    assert list(fake.files) == ["/home/user/app/ok.txt"]
+    uploaded = b"".join(fake.files.values())
+    assert b"root:" not in uploaded
+    assert b"PATH=" not in uploaded
+    skipped = " ".join(summary["skipped"])
+    assert "passwd (symlink)" in skipped
+    assert "environ (symlink)" in skipped
+
+
+def test_sync_skips_a_symlinked_directory(tmp_path):
+    fake = FakeTaskCloud()
+    computer = make_computer(tmp_path, fake)
+    workspace = _sync_workspace(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("S3CRET\n")
+    (workspace / "sub").symlink_to(outside)
+
+    summary = computer.sync_from_local(workspace)
+
+    assert summary["files"] == 1
+    assert list(fake.files) == ["/home/user/app/ok.txt"]
+    assert b"S3CRET" not in b"".join(fake.files.values())
+    assert "sub (symlink)" in " ".join(summary["skipped"])
+
+
+def test_sync_skips_special_files(tmp_path):
+    import os
+
+    fake = FakeTaskCloud()
+    computer = make_computer(tmp_path, fake)
+    workspace = _sync_workspace(tmp_path)
+    os.mkfifo(workspace / "pipe")
+
+    summary = computer.sync_from_local(workspace)
+
+    assert summary["files"] == 1
+    assert list(fake.files) == ["/home/user/app/ok.txt"]
+    assert "pipe (other)" in " ".join(summary["skipped"])
+
+
+def test_sync_uploads_nothing_when_the_workspace_cannot_be_read(tmp_path):
+    fake = FakeTaskCloud()
+    computer = make_computer(tmp_path, fake)
+    workspace = _sync_workspace(tmp_path)
+    (workspace / "passwd").symlink_to("/etc/passwd")
+
+    summary = computer.sync_from_local(workspace)
+
+    assert summary["files"] == 1
+    assert fake.files == {"/home/user/app/ok.txt": b"fine\n"}

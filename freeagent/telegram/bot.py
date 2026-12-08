@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -18,10 +19,16 @@ from typing import Any, Callable
 
 from .api import FreeAgentAPI, FreeAgentAPIError
 from .client import TelegramClient, TelegramError, split_text
+from .routing import CHAT, classify_message
 from .state import ChatState
 
 TERMINAL = {"done", "failed", "stopped", "interrupted"}
 ACTIVE = {"queued", "running", "stopping"}
+
+# Mirrors freeagent/server/projects.py:NAME_RE — the server answers 400 otherwise.
+PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,79}$")
+NEW_PROJECT_NAME = "new-project"
+CLOUD_PROJECT_NAME = "freeagent-cloud"
 
 HELP_TEXT = """\
 <b>Free-Ares</b> — автономный агент на бесплатных моделях.
@@ -226,10 +233,29 @@ class TelegramBot:
         try:
             if text.startswith("/"):
                 self._handle_command(chat_id, text, message)
+            elif classify_message(text) == CHAT:
+                self._handle_chat(chat_id, text, message.get("message_id"))
             else:
                 self._start_task(chat_id, text, message.get("message_id"))
         except FreeAgentAPIError as exc:
             self.telegram.send_message(chat_id, f"⚠️ Free-Ares API: {esc(exc)}")
+
+    def _handle_chat(self, chat_id: int, text: str, user_message_id: int | None) -> None:
+        data = self.api.chat(text)
+        reply = str(data.get("reply") or "").strip() or (
+            "Не удалось получить ответ от бесплатной модели. Попробуйте ещё раз."
+        )
+        model = data.get("model")
+        model_line = (
+            f"Модель: <code>{esc(model)}</code>"
+            if model
+            else "Модель: неизвестна (провайдер не сообщил идентификатор)"
+        )
+        self.telegram.send_message(
+            chat_id,
+            f"{esc(reply)[:3600]}\n\n<i>{model_line}</i>",
+            reply_to_message_id=user_message_id,
+        )
 
     def _authorized(self, user_id: Any) -> bool:
         try:
@@ -275,8 +301,21 @@ class TelegramBot:
         handler()
 
     def _new_project(self, chat_id: int, name: str) -> None:
-        name = (name or "").strip() or self._default_project_name()
-        project = self.api.create_project(name, goal="")
+        name = (name or "").strip() or NEW_PROJECT_NAME
+        if not PROJECT_NAME_RE.match(name):
+            self.telegram.send_message(
+                chat_id,
+                "⚠️ Недопустимое название проекта.\n"
+                "Нужно 1–80 символов: буквы, цифры, пробел, точка, дефис, подчёркивание; "
+                "первый символ — буква или цифра.\n"
+                "Пример: <code>/new MyProject</code>",
+            )
+            return
+        try:
+            project = self.api.create_project(name, goal="")
+        except FreeAgentAPIError as exc:
+            self.telegram.send_message(chat_id, f"⚠️ Не удалось создать проект: {esc(exc)}")
+            return
         self.state.update(chat_id, project_id=project.get("id"), run_id=None)
         self.telegram.send_message(
             chat_id,
@@ -286,8 +325,18 @@ class TelegramBot:
         )
 
     def _default_project_name(self) -> str:
-        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-        return f"{self.config.default_project_name} {stamp}"
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H-%M-%S")
+        base = re.sub(r"[^A-Za-z0-9 _.\-]", "-", self.config.default_project_name or "").strip()
+        base = base.lstrip(" _.-") or "project"
+        return f"{base} {stamp}"[:80]
+
+    def _no_project_hint(self) -> str:
+        return (
+            "Проект не выбран.\n\n"
+            "Создайте новый: <code>/new MyProject</code>\n"
+            "или выберите существующий: <code>/projects</code>.\n\n"
+            "После этого отправьте задачу текстом."
+        )
 
     def _plan(self, chat_id: int, goal: str) -> None:
         if not goal:
@@ -360,7 +409,9 @@ class TelegramBot:
         self.state.update(chat_id, project_id=chosen.get("id"), run_id=None)
         self.telegram.send_message(chat_id, f"▶️ Выбран проект <b>{esc(chosen.get('name'))}</b>.")
 
-    def _current_project(self, chat_id: int, *, create: bool = False) -> dict[str, Any] | None:
+    def _current_project(
+        self, chat_id: int, *, create: bool = False, default_name: str | None = None
+    ) -> dict[str, Any] | None:
         project_id = self.state.chat(chat_id).get("project_id")
         if project_id:
             try:
@@ -371,16 +422,19 @@ class TelegramBot:
                 self.state.update(chat_id, project_id=None, run_id=None)
         if not create:
             return None
-        project = self.api.create_project(self._default_project_name(), goal="")
+        project = self.api.create_project(default_name or self._default_project_name(), goal="")
         self.state.update(chat_id, project_id=project.get("id"), run_id=None)
         return project
+
+    def _cloud_project(self, chat_id: int) -> dict[str, Any] | None:
+        return self._current_project(chat_id, create=True, default_name=CLOUD_PROJECT_NAME)
 
     # -- tasks ------------------------------------------------------------
 
     def _start_task(self, chat_id: int, goal: str, user_message_id: int | None) -> None:
-        project = self._current_project(chat_id, create=True)
+        project = self._current_project(chat_id)
         if project is None:
-            self.telegram.send_message(chat_id, "Не удалось создать проект.")
+            self.telegram.send_message(chat_id, self._no_project_hint())
             return
         chat = self.state.chat(chat_id)
         run_id = chat.get("run_id")
@@ -790,13 +844,13 @@ class TelegramBot:
         self.telegram.send_message(chat_id, f"✅ GitHub режим: <code>{esc(mode)}</code>")
 
     def _computer(self, chat_id: int, arg: str) -> None:
-        project = self._current_project(chat_id, create=True)
+        project = self._cloud_project(chat_id)
         if project is None:
-            self.telegram.send_message(chat_id, "Не удалось создать проект.")
+            self.telegram.send_message(chat_id, "Не удалось создать проект для облачного компьютера.")
             return
         action = arg.strip().lower()
         try:
-            if action in {"ensure", "start", "on"}:
+            if action in {"", "ensure", "start", "on"}:
                 self.telegram.send_message(chat_id, "☁️ Создаю/бужу компьютер…")
                 self.api.cloud_ensure(project.get("id"))
             elif action in {"pause", "stop", "off"}:
@@ -964,15 +1018,15 @@ class TelegramBot:
                 self.telegram.answer_callback_query(callback_id, "Проект выбран")
                 self.telegram.send_message(chat_id, f"▶️ <b>{esc(project.get('name'))}</b>")
             elif data == "cloud:ensure":
-                project = self._current_project(chat_id, create=True)
+                project = self._cloud_project(chat_id)
                 self.telegram.answer_callback_query(callback_id, "Запускаю…")
                 self.api.cloud_ensure(project.get("id"))
-                self._computer(chat_id, "")
+                self._computer(chat_id, "status")
             elif data == "cloud:pause":
-                project = self._current_project(chat_id, create=True)
+                project = self._cloud_project(chat_id)
                 self.api.cloud_pause(project.get("id"))
                 self.telegram.answer_callback_query(callback_id, "Пауза")
-                self._computer(chat_id, "")
+                self._computer(chat_id, "status")
             elif data.startswith("cancel:"):
                 run_id = data[7:]
                 self.api.stop_run(run_id)

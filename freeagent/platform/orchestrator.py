@@ -7,16 +7,18 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from ..mini.client import OpenRouterClient
+from ..ai.client import ProviderError, is_switchable_error
+from ..ai.health import attach_health
+from ..ai.providers import available_providers
 from .executor import TaskExecutionEngine
 from .memory import ProjectMemory
 from .messaging import MessageBus
 from .planner import Planner, TemplatePlanner
 from .recovery import RecoveryPolicy
 from .registry import AgentRegistry
-from .resources import Limits, ResourceManager
+from .resources import Limits, ResourceManager, attach_attempt_meter
 from .roles import builtin_registry
-from .router import ModelCatalog, ModelRouter
+from .router import ROUTABLE_PROVIDERS, ModelCatalog, ModelRouter
 from .runtime import AgentRuntime
 from .state import StateStore
 from .task import RunReport, Task, TaskResult, TaskStatus
@@ -25,7 +27,10 @@ from .workspace import ProjectWorkspace
 
 
 def default_client_factory(model: str) -> Any:
-    return OpenRouterClient(model=model)
+    """Build the adapter that owns ``model`` (OpenRouter, Gemini, Groq, ...)."""
+    from ..ai.providers import build_client
+
+    return build_client(model)
 
 
 class Orchestrator:
@@ -49,6 +54,9 @@ class Orchestrator:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         cancel_event: Any = None,
         quota: Any = None,
+        journal: Any = None,
+        run_id: str | None = None,
+        health: Any = None,
     ) -> None:
         self.on_event = on_event
         self.cancel_event = cancel_event
@@ -61,9 +69,15 @@ class Orchestrator:
         self.state = state or StateStore(project.state_path)
         self.bus = MessageBus(self.memory)
 
-        cache = project.cache_dir / "models.json" if use_catalog_cache else None
-        self.catalog = catalog if catalog is not None else ModelCatalog.load(cache)
-        self.router = router or ModelRouter(self.catalog)
+        cache_dir = project.cache_dir if use_catalog_cache else None
+        self.catalog = catalog if catalog is not None else ModelCatalog.load_platform(cache_dir)
+        self.health = health
+        self.router = router or ModelRouter(
+            self.catalog,
+            providers=ROUTABLE_PROVIDERS,
+            availability=available_providers,
+            health=health,
+        )
         self.workspace = project.tool_workspace()
         self.runtime = AgentRuntime(
             self.client_factory,
@@ -71,8 +85,14 @@ class Orchestrator:
             self.resources,
             transcript_dir=project.internal_dir / "platform" / "transcripts",
             cancel_event=cancel_event,
+            journal=journal,
+            run_id=run_id,
+            failover=self.failover_model,
+            health=health,
         )
-        self.verifier = VerificationEngine(project.root, critic=critic)
+        self.verifier = VerificationEngine(
+            project.root, critic=critic, isolation=getattr(project, "isolation", None)
+        )
         self.engine = TaskExecutionEngine(
             registry=self.registry,
             runtime=self.runtime,
@@ -110,6 +130,13 @@ class Orchestrator:
         return tasks
 
     # -- run --------------------------------------------------------------
+
+    def failover_model(
+        self, role: str, hints: tuple[str, ...], failed_model: str, tried: set[str]
+    ) -> str | None:
+        return self.router.next_alternative(
+            role, failed_model=failed_model, tried=tried, hints=hints
+        )
 
     async def execute(
         self, goal: str, *, resume: bool = False, tasks: list[Task] | None = None
@@ -200,6 +227,9 @@ def make_llm_critic(
     client_factory: Callable[[str], Any],
     model: str,
     resources: ResourceManager,
+    *,
+    failover: Callable[[str, tuple[str, ...], str, set[str]], str | None] | None = None,
+    health: Any = None,
 ) -> Callable[[Task, TaskResult], Any]:
     """Independent second opinion from a separate model call."""
 
@@ -211,9 +241,36 @@ def make_llm_critic(
             f"Files reported: {', '.join(result.files) or '(none)'}\n\n"
             "Reply with a single line starting with APPROVE or REJECT, then one sentence of reasoning."
         )
-        client = client_factory(model)
-        response = await asyncio.to_thread(client.chat, [{"role": "user", "content": prompt}], None)
+        current = model
+        tried = {model}
+        client = client_factory(current)
+        metered = attach_attempt_meter(client, resources.record_attempt)
+        if health is not None:
+            attach_health(client, health)
+        response = None
+        for _ in range(3):
+            try:
+                response = await asyncio.to_thread(
+                    client.chat, [{"role": "user", "content": prompt}], None
+                )
+                break
+            except ProviderError as exc:
+                alternative = None
+                if failover is not None and is_switchable_error(exc):
+                    alternative = failover("qa", (), current, tried)
+                if alternative is None:
+                    raise
+                tried.add(current)
+                current = alternative
+                client = client_factory(current)
+                metered = attach_attempt_meter(client, resources.record_attempt)
+                if health is not None:
+                    attach_health(client, health)
+        if response is None:
+            raise RuntimeError("critic could not reach any free provider")
         resources.record_request(cost_usd=response.cost_usd)
+        if not metered:
+            resources.record_attempt()
         text = (response.message.get("content") or "").strip()
         approved = text.upper().startswith("APPROVE")
         return approved, text[:300]

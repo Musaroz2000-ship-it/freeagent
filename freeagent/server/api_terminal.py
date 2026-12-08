@@ -11,6 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .deps import Services, get_current_user, services
+from .sandbox import TerminalDisabled
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["terminal"])
 
@@ -23,6 +24,18 @@ class PreviewStart(BaseModel):
     command: str | None = Field(default=None, max_length=512)
 
 
+def _require_terminal(svc: Services) -> None:
+    """Refuse local execution when no namespace sandbox is available."""
+    if not svc.terminal.enabled:
+        raise HTTPException(status_code=503, detail=svc.terminal.disabled_reason)
+
+
+@router.get("/terminal")
+def terminal_status(project_id: str, user: dict = Depends(get_current_user), svc: Services = Depends(services)):
+    svc.project_for(project_id, user)
+    return {"terminal": svc.terminal.describe()}
+
+
 @router.post("/terminal/execute")
 def execute(
     project_id: str,
@@ -31,6 +44,7 @@ def execute(
     svc: Services = Depends(services),
 ):
     project = svc.project_for(project_id, user)
+    _require_terminal(svc)
     workspace = svc.projects.workspace_dir(project.id)
     result = svc.terminal.run(project.id, workspace, body.command)
     if result.blocked:
@@ -46,6 +60,7 @@ def stream(
     svc: Services = Depends(services),
 ):
     project = svc.project_for(project_id, user)
+    _require_terminal(svc)
     workspace = svc.projects.workspace_dir(project.id)
 
     def generator() -> AsyncIterator[str]:
@@ -82,6 +97,8 @@ def preview_start(
     workspace = svc.projects.workspace_dir(project.id)
     try:
         info = svc.preview.start(project.id, workspace, body.command)
+    except TerminalDisabled as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
     except Exception as exc:  # command blocked or server died on start
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"preview": info}

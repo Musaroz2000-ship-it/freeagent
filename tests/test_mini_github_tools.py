@@ -11,15 +11,49 @@ TOKEN = "ghp_tools_token_1234567890"
 LOCAL_TOOLS = {"write_file", "read_file", "edit_file", "list_files", "run_command"}
 
 
-def make_tools(tmp_path, mode="read", transport=None, push_auth=True):
+def make_tools(tmp_path, mode="read", transport=None):
     def default_transport(method, path, body=None, params=None):
         raise AssertionError(f"unexpected API call {method} {path}")
 
     client = GitHubClient(
         token=TOKEN, policy=GitHubPolicy(mode), transport=transport or default_transport
     )
-    git = LocalGit(tmp_path, token=TOKEN, push_auth=push_auth)
+    git = LocalGit(tmp_path, token=TOKEN)
     return GitHubTools(client, git, policy=GitHubPolicy(mode))
+
+
+def git_data_transport(state, *, existing_ref=None):
+    """Fake GitHub Git Data API: records blobs, tree, commit and refs."""
+
+    def transport(method, path, body=None, params=None):
+        if (method, path) == ("POST", "/user/repos"):
+            return {"full_name": "me/demo", "private": True, "default_branch": "main"}
+        if (method, path) == ("GET", "/repos/me/demo"):
+            return {"full_name": "me/demo", "default_branch": "main"}
+        if path.endswith("/git/blobs"):
+            state.setdefault("blobs", []).append(body)
+            return {"sha": f"blob{len(state['blobs'])}"}
+        if path.endswith("/git/trees"):
+            state["tree"] = body["tree"]
+            return {"sha": "tree1"}
+        if path.endswith("/git/commits"):
+            state["commit"] = body
+            return {"sha": "commit123456"}
+        if method == "GET" and "/git/ref/heads/" in path:
+            if existing_ref is None:
+                from freeagent.mini.github import GitHubNotFound
+
+                raise GitHubNotFound("no such ref")
+            return {"object": {"sha": existing_ref}}
+        if method == "POST" and path.endswith("/git/refs"):
+            state["new_ref"] = body
+            return {"ref": body["ref"]}
+        if method == "PATCH" and "/git/refs/heads/" in path:
+            state["patched_ref"] = body
+            return {"object": {"sha": body["sha"]}}
+        raise AssertionError(f"unexpected API call {method} {path}")
+
+    return transport
 
 
 @pytest.fixture
@@ -139,34 +173,56 @@ def test_save_project_requires_confirmation(tmp_path):
     assert "confirm=true" in output
 
 
-def test_save_project_commits_and_pushes_to_remote(tmp_path, bare_remote, monkeypatch):
+def test_save_project_uploads_the_tree_through_the_api(tmp_path, monkeypatch):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (workspace / "main.py").write_text("print('hello')\n")
+    (workspace / "README.md").write_text("# demo\n")
 
-    created = {}
+    state: dict = {}
+    tools = make_tools(workspace, mode="push", transport=git_data_transport(state))
 
-    def transport(method, path, body=None, params=None):
-        assert (method, path) == ("POST", "/user/repos")
-        created.update(body)
-        return {"full_name": "me/demo", "private": True, "default_branch": "main"}
+    def forbidden(*args, **kwargs):
+        raise AssertionError("saving a project must not spawn a process")
 
-    tools = make_tools(workspace, mode="push", transport=transport, push_auth=False)
-    monkeypatch.setattr(
-        tools.git, "set_remote", lambda repo, name="origin": tools.git.set_remote_url(str(bare_remote))
-    )
+    monkeypatch.setattr(subprocess, "run", forbidden)
 
     output = tools.dispatch(
         "github_save_project", {"repo": "demo", "message": "initial commit", "confirm": True}
     )
 
-    assert "pushed main" in output
+    assert "via the GitHub API" in output
     assert "https://github.com/me/demo" in output
-    assert created["auto_init"] is False
-    log = subprocess.run(
-        ["git", "-C", str(bare_remote), "log", "--oneline"], capture_output=True, text=True, check=True
-    ).stdout
-    assert "initial commit" in log
+    assert state["commit"]["message"] == "initial commit"
+    assert {entry["path"] for entry in state["tree"]} == {"main.py", "README.md"}
+    assert state["new_ref"]["ref"] == "refs/heads/main"
+    blobs = {b["content"]: b["encoding"] for b in state["blobs"]}
+    assert all(encoding == "base64" for encoding in blobs.values())
+    assert TOKEN not in str(state)
+
+
+def test_git_push_uses_the_api_and_never_the_token_in_a_process(tmp_path, monkeypatch):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("print(1)\n")
+    tools = make_tools(workspace, mode="push")
+    tools.git.init()
+    tools.git.add_all()
+    tools.git.commit("first commit")
+
+    state: dict = {}
+    tools.client._transport = git_data_transport(state, existing_ref="parent123")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("git_push must not spawn a process")
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    output = tools.dispatch("git_push", {"repo": "me/demo", "confirm": True})
+
+    assert "via the GitHub API" in output
+    assert state["commit"]["parents"] == ["parent123"]
+    assert state["patched_ref"]["sha"] == "commit123456"
+    assert TOKEN not in str(state)
 
 
 def test_save_project_reports_missing_repository(tmp_path):
@@ -191,3 +247,100 @@ def test_token_never_appears_in_tool_output(tmp_path):
     output = make_tools(tmp_path, transport=transport).dispatch("github_whoami", {})
     assert TOKEN not in output
     assert "***redacted***" in output
+
+
+def _push_ready(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    tools = make_tools(workspace, mode="push")
+    tools.git.init()
+    return workspace, tools
+
+
+def test_push_stores_a_symlink_as_a_git_symlink(tmp_path):
+    import base64
+
+    workspace, tools = _push_ready(tmp_path)
+    (workspace / "link").symlink_to("/etc/passwd")
+    tools.git.add_all()
+    tools.git.commit("link")
+    state: dict = {}
+    tools.client._transport = git_data_transport(state)
+
+    output = tools.dispatch("git_push", {"repo": "me/demo", "confirm": True})
+
+    assert "via the GitHub API" in output
+    entry = next(item for item in state["tree"] if item["path"] == "link")
+    assert entry["mode"] == "120000"
+    blob = base64.b64decode(state["blobs"][0]["content"])
+    assert blob == b"/etc/passwd"
+    assert b"root:" not in blob
+
+
+def test_push_never_reads_a_file_replaced_by_a_symlink(tmp_path):
+    import base64
+
+    workspace, tools = _push_ready(tmp_path)
+    notes = workspace / "notes.txt"
+    notes.write_text("my notes\n")
+    tools.git.add_all()
+    tools.git.commit("notes")
+    notes.unlink()
+    notes.symlink_to("/etc/passwd")
+    state: dict = {}
+    tools.client._transport = git_data_transport(state)
+
+    output = tools.dispatch("git_push", {"repo": "me/demo", "confirm": True})
+
+    assert "via the GitHub API" in output
+    blob = base64.b64decode(state["blobs"][0]["content"])
+    assert blob == b"/etc/passwd"
+    assert b"root:" not in blob
+
+
+def test_push_sends_nothing_when_a_path_escapes_through_a_symlinked_directory(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("S3CRET\n")
+    workspace, tools = _push_ready(tmp_path)
+    (workspace / "ok.txt").write_text("fine\n")
+    tools.git.add_all()
+    tools.git.commit("files")
+    (workspace / "sub").symlink_to(outside)
+
+    calls: list[tuple] = []
+
+    def transport(method, path, body=None, params=None):
+        calls.append((method, path))
+        raise AssertionError(f"nothing may be uploaded when a path is unsafe: {method} {path}")
+
+    tools.client._transport = transport
+    tools.git.tree_entries = lambda: [("100644", "ok.txt"), ("100644", "sub/secret.txt")]
+
+    output = tools.dispatch("git_push", {"repo": "me/demo", "confirm": True})
+
+    assert output.startswith("ERROR:")
+    assert "refusing to read" in output
+    assert calls == []
+
+
+def test_push_sends_nothing_for_an_absolute_or_dotted_path(tmp_path):
+    workspace, tools = _push_ready(tmp_path)
+    (workspace / "ok.txt").write_text("fine\n")
+    tools.git.add_all()
+    tools.git.commit("files")
+    calls: list[tuple] = []
+
+    def transport(method, path, body=None, params=None):
+        calls.append((method, path))
+        raise AssertionError("nothing may be uploaded for an unsafe path")
+
+    tools.client._transport = transport
+
+    for bad in ("/etc/passwd", "../secret.txt", ".git/config"):
+        tools.git.tree_entries = lambda bad=bad: [("100644", "ok.txt"), ("100644", bad)]
+        output = tools.dispatch("git_push", {"repo": "me/demo", "confirm": True})
+        assert output.startswith("ERROR:"), bad
+        assert "refusing to read" in output, bad
+
+    assert calls == []

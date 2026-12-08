@@ -147,6 +147,14 @@ class FreeAgentAPI:
         )
         return (data or {}).get("project", {}) if isinstance(data, dict) else {}
 
+    def chat(self, message: str, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        data, _ = self.request(
+            "POST",
+            "/api/chat",
+            json_body={"message": message[:4000], "history": (history or [])[-10:]},
+        )
+        return data if isinstance(data, dict) else {}
+
     def plan(self, goal: str, *, research: bool = True, security: bool = True) -> list[dict[str, Any]]:
         data, _ = self.request(
             "POST",

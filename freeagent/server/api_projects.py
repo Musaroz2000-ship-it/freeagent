@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -25,6 +26,10 @@ class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     goal: str | None = Field(default=None, max_length=8000)
     config: dict[str, Any] | None = None
+
+
+class ModelPin(BaseModel):
+    model: str | None = Field(default=None, max_length=200)
 
 
 class ConfirmDelete(BaseModel):
@@ -93,6 +98,68 @@ def update_project(
     if body.goal is not None:
         svc.db.execute("UPDATE projects SET goal = ?, updated_at = ? WHERE id = ?", (body.goal, svc.db.now(), project.id))
     return {"project": svc.project_for(project_id, user).to_dict()}
+
+
+def _write_pin(svc: Services, project, model: str | None) -> None:
+    config = dict(project.config or {})
+    if model:
+        config["model_pin"] = model
+    else:
+        config.pop("model_pin", None)
+    svc.db.execute(
+        "UPDATE projects SET config = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(config), svc.db.now(), project.id),
+    )
+
+
+def _validate_model(model: str) -> None:
+    from ..ai.providers import available_providers, provider_id_for
+    from ..models import assert_free_model
+    from ..platform.router import ROUTABLE_PROVIDERS
+
+    try:
+        assert_free_model(model)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"model is not free: {exc}") from None
+    try:
+        provider = provider_id_for(model)
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"unknown model {model!r}") from None
+    if provider not in ROUTABLE_PROVIDERS:
+        raise HTTPException(
+            status_code=400, detail=f"provider {provider!r} has no adapter yet; pick another model"
+        )
+    if provider not in available_providers():
+        raise HTTPException(
+            status_code=400,
+            detail=f"provider {provider!r} is not configured right now; add its key first",
+        )
+
+
+@router.put("/{project_id}/model")
+def pin_project_model(
+    project_id: str,
+    body: ModelPin,
+    user: dict = Depends(get_current_user),
+    svc: Services = Depends(services),
+):
+    """Pin one free model for this project (``null`` clears the pin)."""
+    project = svc.project_for(project_id, user)
+    if body.model:
+        _validate_model(body.model)
+    _write_pin(svc, project, body.model or None)
+    data = svc.project_for(project_id, user).to_dict()
+    return {"project": data, "model_pin": (data.get("config") or {}).get("model_pin")}
+
+
+@router.delete("/{project_id}/model")
+def unpin_project_model(
+    project_id: str, user: dict = Depends(get_current_user), svc: Services = Depends(services)
+):
+    project = svc.project_for(project_id, user)
+    _write_pin(svc, project, None)
+    data = svc.project_for(project_id, user).to_dict()
+    return {"project": data, "model_pin": None}
 
 
 @router.delete("/{project_id}")

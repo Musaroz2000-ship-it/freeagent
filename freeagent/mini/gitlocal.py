@@ -1,21 +1,52 @@
 """Local git operations used to inspect, commit and push agent work.
 
-The token is handed to git through environment-based config
-(``GIT_CONFIG_KEY_0``/``GIT_CONFIG_VALUE_0``) rather than the command line, so
-it never shows up in ``ps`` output, and every captured string is scrubbed
-before it reaches a log or a tool result.
+Local commands (status, diff, add, commit, branch, remote) run inside the shared
+namespace sandbox: ``.git/config`` and ``.gitattributes`` live in the workspace
+and can name hooks, filters or fsmonitor commands, so running them in the server
+process would be an escape hatch.
+
+GitHub pushes never reach a git process: ``git_push`` and
+``github_save_project`` upload the tree through the GitHub API, so the token
+stays in the server process. ``push`` here only accepts local remotes, which
+need no credentials. Every captured string is scrubbed before it reaches a log
+or a tool result.
 """
 
 from __future__ import annotations
 
-import base64
+import re
 import subprocess
 from pathlib import Path
 
-from .safety import redact, scrubbed_env
+from ..isolation import IsolationBackend, run_argv
+from ..safefs import SafePathError, SafeRoot
+from .safety import redact
 
 DEFAULT_AUTHOR_NAME = "freeagent"
 DEFAULT_AUTHOR_EMAIL = "freeagent@users.noreply.github.com"
+
+#: Config the workspace must not be able to override: these keys make git run
+#: commands named by repository config.
+GIT_HARDENING = (
+    "core.hooksPath=/dev/null",
+    "core.fsmonitor=false",
+    "core.pager=cat",
+    "core.editor=true",
+    "credential.helper=",
+    "protocol.ext.allow=never",
+    "core.sshCommand=ssh",
+)
+
+
+def _local_remote(url: str) -> bool:
+    """A remote git can push to without credentials: a local path or file://."""
+    if not url:
+        return False
+    if url.startswith("file://"):
+        return True
+    if "://" in url:
+        return False
+    return not re.match(r"^[^/]+:", url)
 
 
 class GitError(RuntimeError):
@@ -31,47 +62,39 @@ class LocalGit:
         author_name: str = DEFAULT_AUTHOR_NAME,
         author_email: str = DEFAULT_AUTHOR_EMAIL,
         timeout: float = 120.0,
-        push_auth: bool = True,
+        isolation: IsolationBackend | None = None,
     ):
         self.root = Path(root).resolve()
         self._token = token
         self.author_name = author_name
         self.author_email = author_email
         self.timeout = timeout
-        self.push_auth = push_auth
+        self.isolation = isolation
 
     def scrub(self, text: object) -> str:
         out = redact(text)
         return out.replace(self._token, "***redacted***") if self._token else out
 
-    def _run(self, args: list[str], *, check: bool = True, auth: bool = False) -> subprocess.CompletedProcess:
-        env = scrubbed_env()
-        env["GIT_TERMINAL_PROMPT"] = "0"
-        if auth:
-            if not self._token:
-                raise GitError("GITHUB_TOKEN is not set, so git cannot authenticate to GitHub")
-            basic = base64.b64encode(f"x-access-token:{self._token}".encode()).decode("ascii")
-            env.update(
-                {
-                    "GIT_CONFIG_COUNT": "1",
-                    "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-                    "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}",
-                }
-            )
+    def _run(self, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
         command = [
             "git",
+            *[part for key in GIT_HARDENING for part in ("-c", key)],
             "-c",
             f"user.name={self.author_name}",
             "-c",
             f"user.email={self.author_email}",
             *args,
         ]
-        try:
-            result = subprocess.run(
-                command, cwd=self.root, capture_output=True, text=True, timeout=self.timeout, env=env
-            )
-        except subprocess.TimeoutExpired:
-            raise GitError(f"git {args[0]} timed out after {self.timeout}s") from None
+        sandboxed = run_argv(
+            command, self.root, isolation=self.isolation, network=False, timeout=self.timeout
+        )
+        if sandboxed.blocked:
+            raise GitError(f"git {args[0]} not run: {sandboxed.blocked}")
+        if sandboxed.timed_out:
+            raise GitError(f"git {args[0]} timed out after {self.timeout}s")
+        result = subprocess.CompletedProcess(
+            command, sandboxed.exit_code, sandboxed.stdout, sandboxed.stderr
+        )
         if check and result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()[:500]
             raise GitError(self.scrub(f"git {args[0]} failed ({result.returncode}): {detail}"))
@@ -150,17 +173,55 @@ class LocalGit:
         self._run(["remote", "add", name, url])
         return f"added remote {name} -> {url}"
 
+    def remote_url(self, remote: str = "origin") -> str:
+        result = self._run(["remote", "get-url", remote], check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    def head_message(self) -> str:
+        result = self._run(["log", "-1", "--format=%B"], check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    def tree_entries(self) -> list[tuple[str, str]]:
+        """Return ``(mode, path)`` for every tracked file."""
+        raw = self._run(["ls-files", "-s", "-z"]).stdout
+        entries: list[tuple[str, str]] = []
+        for record in raw.split("\0"):
+            if not record:
+                continue
+            meta, _, path = record.partition("\t")
+            mode, _sha, _stage = meta.split()
+            entries.append((mode, path))
+        return entries
+
+    def read_entry(self, path: str, mode: str | None = None) -> tuple[str, bytes]:
+        """Read a tracked path through :class:`freeagent.safefs.SafeRoot`.
+
+        Symlinks keep their git representation (mode ``120000`` and the link
+        text); regular files are opened with ``O_NOFOLLOW`` relative to the
+        root directory fd, so nothing outside the workspace is ever read.
+        """
+        try:
+            with SafeRoot(self.root) as root:
+                return root.read_entry(path, mode)
+        except SafePathError as exc:
+            raise GitError(f"refusing to read {path!r}: {exc}") from None
+
     def push(
         self,
         *,
         remote: str = "origin",
         branch: str | None = None,
         force: bool = False,
-        auth: bool | None = None,
     ) -> str:
+        url = self.remote_url(remote)
+        if not _local_remote(url):
+            raise GitError(
+                "git push with credentials is disabled: GitHub remotes are pushed through the "
+                "GitHub API by git_push/github_save_project. Only local remotes use git push."
+            )
         target = branch or self.current_branch()
         args = ["push", "-u", remote, target] if not force else ["push", "--force", "-u", remote, target]
-        result = self._run(args, auth=self.push_auth if auth is None else auth, check=False)
+        result = self._run(args, check=False)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()[:400]
             raise GitError(self.scrub(f"git push failed: {detail}"))

@@ -8,7 +8,9 @@ real code under test.
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+import os
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
 
 import pytest
 
@@ -71,6 +73,7 @@ class ScriptedModel:
             prompt_tokens=10,
             completion_tokens=5,
             finish_reason="stop",
+            model=self.model,
         )
 
 
@@ -99,6 +102,61 @@ def build_factory(script) -> ScriptedFactory:
 SERVER_PASSWORD = "test-password-123"
 
 
+class HostIsolation:
+    """Test double for the namespace sandbox: runs commands directly.
+
+    Production code never runs unsandboxed -- ``detect_isolation`` refuses when
+    bubblewrap cannot create namespaces. Tests that exercise terminal behaviour
+    inject this double explicitly so the API and policy layers can be checked
+    on hosts (and CI containers) that block user namespaces.
+    """
+
+    name = "test-host"
+    available = True
+    reason: str | None = None
+
+    def wrap(
+        self,
+        workspace: Path,
+        argv: Sequence[str],
+        *,
+        network: bool = True,
+        extra_env: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        return list(argv)
+
+    def env(self, workspace: Path) -> dict[str, str]:
+        (workspace / ".tmp").mkdir(parents=True, exist_ok=True)
+        return {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": str(workspace),
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "TMPDIR": str(workspace / ".tmp"),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+        }
+
+    def describe(self) -> dict[str, Any]:
+        return {"backend": self.name, "available": True, "reason": None}
+
+
+@pytest.fixture(autouse=True)
+def _default_host_isolation(monkeypatch):
+    """Run agent commands on the host for tests, never in production.
+
+    Production has no fallback: ``default_isolation()`` probes bubblewrap and
+    refuses to run commands when namespaces are unavailable. Tests that exercise
+    real subprocesses inject ``HostIsolation`` explicitly instead.
+    """
+    import freeagent.isolation as isolation_module
+
+    monkeypatch.setattr(isolation_module, "_cached", HostIsolation(), raising=False)
+
+
 @pytest.fixture
 def server_factory(tmp_path, monkeypatch):
     """Create isolated platform instances sharing one tmp root.
@@ -113,12 +171,12 @@ def server_factory(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "")
     created: list[Any] = []
 
-    def make(script=None, *, login=True, **config_kwargs):
+    def make(script=None, *, login=True, isolation=None, **config_kwargs):
         config_kwargs.setdefault("admin_password", SERVER_PASSWORD)
         config = ServerConfig(data_dir=tmp_path / f"data{len(created)}", **config_kwargs)
         config.ensure_dirs()
         factory = build_factory(script) if script is not None else None
-        app = create_app(config, client_factory=factory)
+        app = create_app(config, client_factory=factory, isolation=isolation or HostIsolation())
         client = TestClient(app)
         client.__enter__()
         created.append(client)

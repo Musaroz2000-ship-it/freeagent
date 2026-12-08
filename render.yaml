@@ -28,6 +28,12 @@ services:
         value: "60"
       - key: E2B_SESSION_SECONDS
         value: "3600"
+      # The local terminal only runs inside a bubblewrap sandbox. If this
+      # runtime blocks unprivileged user namespaces the server disables the
+      # terminal at startup (see /api/health) and the cloud computer is the
+      # way to execute commands.
+      - key: FREEAGENT_TERMINAL
+        value: "auto"
       - key: E2B_FREE_HOURS
         value: "20"
       - key: FREEAGENT_DAILY_REQUESTS
