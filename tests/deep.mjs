@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer-core';
+import { PRICES } from '../src/core/economy.js';
 
 const URL = process.env.URL || 'http://127.0.0.1:12000/';
 const errors = [];
@@ -21,9 +22,12 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(`CONSOLE: ${m.
 page.on('requestfailed', (r) => errors.push(`REQFAIL: ${r.url()} ${r.failure()?.errorText}`));
 
 await page.goto(URL, { waitUntil: 'networkidle2', timeout: 60000 });
-await page.evaluate(() => localStorage.setItem('neoncity_settings_v1', JSON.stringify({
-  quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: true,
-})));
+await page.evaluate(() => {
+  localStorage.setItem('neoncity_settings_v1', JSON.stringify({
+    quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: true,
+  }));
+  localStorage.setItem('neoncity_tutorial_v1', 'true');
+});
 await page.reload({ waitUntil: 'networkidle2' });
 await page.waitForFunction(() => window.__game && window.__game.city, { timeout: 60000 });
 check('page loads and engine boots', true);
@@ -140,10 +144,10 @@ const shopFlow = await page.evaluate(() => {
   out.closed = screen.classList.contains('hidden') && !g.paused;
   return out;
 });
-check('shop screen opens', shopFlow.opened && shopFlow.label === '$300');
+check('shop screen opens', shopFlow.opened && shopFlow.label === `$${PRICES.pistol}`);
 check('shop buy button deducts cash and grants item',
-  shopFlow.money1 === shopFlow.money0 - 300 && shopFlow.pistol === true, `$${shopFlow.money0} → $${shopFlow.money1}`);
-check('shop cash readout updates', shopFlow.shopMoney.includes('4,700'), shopFlow.shopMoney);
+  shopFlow.money1 === shopFlow.money0 - PRICES.pistol && shopFlow.pistol === true, `$${shopFlow.money0} → $${shopFlow.money1}`);
+check('shop cash readout updates', shopFlow.shopMoney.includes((5000 - PRICES.pistol).toLocaleString('en-US')), shopFlow.shopMoney);
 check('purchased weapon is marked OWNED and disabled', shopFlow.ownedLabel === 'OWNED' && shopFlow.ownedDisabled === true);
 check('shop closes back to gameplay', shopFlow.closed);
 

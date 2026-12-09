@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer-core';
+import { PRICES } from '../src/core/economy.js';
 
 const URL = process.env.URL || 'http://127.0.0.1:12000/';
 const errors = [];
@@ -22,9 +23,12 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(`CONSOLE: ${m.
 page.on('requestfailed', (r) => errors.push(`REQFAIL: ${r.url()} ${r.failure()?.errorText}`));
 
 await page.goto(URL, { waitUntil: 'networkidle2', timeout: 60000 });
-await page.evaluate(() => localStorage.setItem('neoncity_settings_v1', JSON.stringify({
-  quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: true,
-})));
+await page.evaluate(() => {
+  localStorage.setItem('neoncity_settings_v1', JSON.stringify({
+    quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: true,
+  }));
+  localStorage.setItem('neoncity_tutorial_v1', 'true');
+});
 await page.reload({ waitUntil: 'networkidle2' });
 await page.waitForFunction(() => window.__game && window.__game.city, { timeout: 60000 });
 check('page loads and engine boots', true);
@@ -120,17 +124,17 @@ const police = await page.evaluate(() => {
 check('police units spawn on wanted level', police.count > 0, `${police.count} units`);
 
 // --- shop purchase ---
-const shop = await page.evaluate(() => {
+const shop = await page.evaluate((prices) => {
   const g = window.__game;
   g.setWanted(0);
   g.npcs.clearWanted();
   g.state.money = 5000;
   g.state.weapons.pistol = false;
   g.state.weapons.smg = false;
-  g.purchase({ id: 'pistol', name: 'Pistol', price: 300, kind: 'weapon' });
-  g.purchase({ id: 'armor', name: 'Body armor', price: 250, kind: 'armor' });
+  g.purchase({ id: 'pistol', name: 'Pistol', price: prices.pistol, kind: 'weapon' });
+  g.purchase({ id: 'armor', name: 'Body armor', price: prices.armor, kind: 'armor' });
   return { pistol: g.state.weapons.pistol, armor: g.player.armor, money: g.state.money };
-});
+}, PRICES);
 check('shop purchase works', shop.pistol && shop.armor === 100, `money left $${shop.money}`);
 
 // --- mission chain ---

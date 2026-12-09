@@ -1,13 +1,14 @@
 import * as THREE from 'three';
+import { PRICES } from '../core/economy.js';
 
 export const VEHICLE_TYPES = {
-  sedan: { name: 'Sedan', maxSpeed: 33, accel: 9.5, handling: 0.95, length: 4.4, width: 1.9, height: 1.5, price: 1800 },
-  sports: { name: 'Vortex GT', maxSpeed: 54, accel: 15, handling: 1.15, length: 4.5, width: 1.95, height: 1.15, price: 6200 },
-  muscle: { name: 'Thunder V8', maxSpeed: 46, accel: 12.5, handling: 0.85, length: 4.8, width: 2.0, height: 1.35, price: 4200 },
+  sedan: { name: 'Sedan', maxSpeed: 33, accel: 9.5, handling: 0.95, length: 4.4, width: 1.9, height: 1.5, price: PRICES.cars.sedan },
+  sports: { name: 'Vortex GT', maxSpeed: 54, accel: 15, handling: 1.15, length: 4.5, width: 1.95, height: 1.15, price: PRICES.cars.sports },
+  muscle: { name: 'Thunder V8', maxSpeed: 46, accel: 12.5, handling: 0.85, length: 4.8, width: 2.0, height: 1.35, price: PRICES.cars.muscle },
   van: { name: 'Boxer Van', maxSpeed: 27, accel: 7, handling: 0.7, length: 5.6, width: 2.2, height: 2.4, price: 2400 },
   taxi: { name: 'Taxi', maxSpeed: 34, accel: 10, handling: 0.95, length: 4.4, width: 1.9, height: 1.5, price: 0 },
   police: { name: 'Police Cruiser', maxSpeed: 44, accel: 13, handling: 1.05, length: 4.6, width: 1.95, height: 1.5, price: 0 },
-  motorcycle: { name: 'Neon Blade', maxSpeed: 58, accel: 19, handling: 1.35, length: 2.4, width: 0.7, height: 1.1, price: 3600 },
+  motorcycle: { name: 'Neon Blade', maxSpeed: 58, accel: 19, handling: 1.35, length: 2.4, width: 0.7, height: 1.1, price: PRICES.cars.motorcycle },
 };
 
 const CAR_COLORS = [0xd8d8e0, 0x1b1e28, 0x8b1e2e, 0x1e5a8b, 0x2e8b57, 0xd8a018, 0x6a1e8b, 0xc0c0c8, 0x2a2f3a, 0x9a3a2a];

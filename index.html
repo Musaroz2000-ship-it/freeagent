@@ -83,8 +83,42 @@
       <h2>PAUSED</h2>
       <button class="mbtn" id="btn-resume">RESUME</button>
       <button class="mbtn" id="btn-save">SAVE GAME</button>
+      <button class="mbtn" id="btn-pause-tutorial">HOW TO PLAY</button>
       <button class="mbtn" id="btn-pause-settings">SETTINGS</button>
       <button class="mbtn danger" id="btn-quit">QUIT TO MENU</button>
+    </div>
+  </div>
+
+  <div id="screen-tutorial" class="screen hidden">
+    <div class="panel wide tutorial-panel">
+      <h2>HOW TO PLAY</h2>
+      <div class="tutorial-grid">
+        <div class="tut">
+          <h3>MOVE</h3>
+          <p><b>WASD</b> / arrow keys walk. <b>Shift</b> sprints, <b>Space</b> jumps. On touch, push the left joystick.</p>
+        </div>
+        <div class="tut">
+          <h3>CAMERA</h3>
+          <p>Click the game view to lock the mouse, then move it to look around. On touch, drag the right side of the screen.</p>
+        </div>
+        <div class="tut">
+          <h3>VEHICLES</h3>
+          <p>Walk up to a car and press <b>F</b> (or the <b>E</b> button on touch) to get in. <b>W/S</b> drive, <b>A/D</b> steer, <b>Space</b> brakes, <b>F</b> exits.</p>
+        </div>
+        <div class="tut">
+          <h3>SHOOTING</h3>
+          <p>Press <b>1</b> fists, <b>2</b> pistol, <b>3</b> SMG. Left mouse or <b>J</b> fires; hold right mouse to aim. Buy guns and ammo at AMMU-NATION.</p>
+        </div>
+        <div class="tut">
+          <h3>WANTED</h3>
+          <p>Crimes raise your star rating. Police chase you on the roads. Stay more than 70 m from every cruiser for 10 seconds to lose a star. Armor absorbs 70% of damage.</p>
+        </div>
+        <div class="tut">
+          <h3>SAVING</h3>
+          <p>The game autosaves every 60 seconds and on purchases. Pause with <b>Esc</b> (or <b>☰</b>) to save manually. Buying the safehouse adds a free rest-and-save point.</p>
+        </div>
+      </div>
+      <button class="mbtn" id="btn-tutorial-close">GOT IT</button>
     </div>
   </div>
 

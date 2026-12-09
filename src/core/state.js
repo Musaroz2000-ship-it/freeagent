@@ -1,5 +1,8 @@
+import { STARTING_CASH } from './economy.js';
+
 const SAVE_KEY = 'neoncity_save_v1';
 const SETTINGS_KEY = 'neoncity_settings_v1';
+const TUTORIAL_KEY = 'neoncity_tutorial_v1';
 
 export const DEFAULT_SETTINGS = {
   quality: 'high',
@@ -22,7 +25,7 @@ export const CLOTHES = [
 export function freshState() {
   return {
     version: 1,
-    money: 350,
+    money: STARTING_CASH,
     health: 100,
     armor: 0,
     wanted: 0,
@@ -62,6 +65,10 @@ export class Store {
   }
 
   hasSave() { return !!this._read(SAVE_KEY, null); }
+
+  hasSeenTutorial() { return !!this._read(TUTORIAL_KEY, false); }
+  markTutorialSeen() { this._write(TUTORIAL_KEY, true); }
+  resetTutorial() { localStorage.removeItem(TUTORIAL_KEY); }
 
   newGame() {
     this.state = freshState();

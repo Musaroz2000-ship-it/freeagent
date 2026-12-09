@@ -1,6 +1,6 @@
 # NEON CITY — Player Guide
 
-NEON CITY is a browser open-world crime game. You arrive in a rain-slicked city with $350, no reputation and one name to look up: Rex. Everything else — cars, guns, clothes, property — you take, buy or earn.
+NEON CITY is a browser open-world crime game. You arrive in a rain-slicked city with $300, no reputation and one name to look up: Rex. Everything else — cars, guns, clothes, property — you take, buy or earn.
 
 This guide covers how to start, the controls, the two story chapters, the taxi and courier jobs, shops, the wanted system, the safehouse, saving and a few things that are easy to miss.
 
@@ -14,7 +14,8 @@ This guide covers how to start, the controls, the two story chapters, the taxi a
    ```
 2. Open <http://localhost:12000>.
 3. Wait for the loading bar, then choose **NEW GAME**. **CONTINUE** is enabled once a save exists.
-4. Click the game view once to lock the mouse, then follow the yellow objective beacon.
+4. On your first run a **HOW TO PLAY** overlay explains movement, the camera, vehicles, shooting, the wanted system and saving. Read it and press **GOT IT**, or reopen it from the pause menu at any time.
+5. Click the game view once to lock the mouse, then follow the yellow objective beacon.
 
 The first objective is a short walk: Rex is waiting at the Neon Spire plaza, a few metres north of your spawn point.
 
@@ -41,6 +42,10 @@ The first objective is a short walk: Rex is waiting at the Neon Spire plaza, a f
 | Pause | `Esc` |
 
 The pointer locks when you click the view. Press `Esc` to release it and open the pause menu.
+
+### Tutorial and help
+
+The first new game shows a dismissible **HOW TO PLAY** overlay. It is also available later from the pause menu (`Esc` → **HOW TO PLAY**). Closing it from the pause menu returns you to the pause menu; closing it during the first run resumes play. The tutorial is stored per browser in `neoncity_tutorial_v1`, so starting another save does not repeat it.
 
 ### Touch / mobile
 
@@ -88,10 +93,10 @@ The story runs as two chapters of three missions each, followed by free roam. Ch
 | --- | --- | --- | --- | --- |
 | 1 | Meet Rex | Neon Spire plaza — marker at the south side of the spire | Walk into the marker. Rex talks, then sends you to the docks. | — |
 | 2 | Steal the Vortex GT | Docks, south-east of downtown | The pink sports car is parked at the marker. Press `F` next to it. | — |
-| 3 | Deliver the car | Garage, north-west downtown | Drive the Vortex GT into the garage marker. You must still be in the mission car. | **+$600**, +80 XP |
+| 3 | Deliver the car | Garage, north-west downtown | Drive the Vortex GT into the garage marker. You must still be in the mission car. | **+$800**, +100 XP |
 | 4 | Collect 3 packages | Docks, beach and stadium | Visit each marker in turn. Get within about 5 m; the marker moves to the next package. | — |
-| 5 | Deliver the packages | Garage | Reach the garage marker with the packages. | **+$900**, +120 XP |
-| 6 | Lose the police | Anywhere | The job sets you to a 2-star wanted level. Break line of sight and get more than 70 m from every police unit until the stars clear. | **+$1,500**, +200 XP |
+| 5 | Deliver the packages | Garage | Reach the garage marker with the packages. | **+$1,000**, +150 XP |
+| 6 | Lose the police | Anywhere | The job sets you to a 2-star wanted level. Break line of sight and get more than 70 m from every police unit until the stars clear. | **+$1,800**, +250 XP |
 
 Finishing stage 6 makes the safehouse yours and starts chapter two.
 
@@ -100,10 +105,10 @@ Finishing stage 6 makes the safehouse yours and starts chapter two.
 | Stage | Objective | Where | What to do | Reward |
 | --- | --- | --- | --- | --- |
 | 7 | Meet the client | Stadium, east side | Walk into the cyan marker. The client briefs you, then the ambush starts. | — |
-| 7 | Protect the client | Stadium junction | Stay within 60 m of the client for 45 seconds at a 3-star wanted level. Leaving the ring pauses the timer and warns you. | **+$1,200**, +160 XP |
+| 7 | Protect the client | Stadium junction | Stay within 60 m of the client for 45 seconds at a 3-star wanted level. Leaving the ring warns you; after 8 seconds away the clock resumes at half speed. | **+$1,500**, +200 XP |
 | 8 | Steal the armored van | Docks | The van sits at the docks marker. Get in, then drive it to the garage. A wrecked van is replaced at the docks. | — |
-| 8 | Deliver the van | Garage | Arrive inside the van. | **+$1,500**, +180 XP |
-| 9 | Lose the final pursuit | Anywhere | A 4-star pursuit starts. Clear all stars to finish the chapter. | **+$2,500**, +300 XP |
+| 8 | Deliver the van | Garage | Arrive inside the van. | **+$2,000**, +220 XP |
+| 9 | Lose the final pursuit | Anywhere | A 4-star pursuit starts. Clear all stars to finish the chapter. | **+$3,000**, +350 XP |
 | 10 | Free roam | — | Both chapters are done. Keep playing, buy property, run jobs. | — |
 
 ### Stage-by-stage notes
@@ -118,11 +123,11 @@ Finishing stage 6 makes the safehouse yours and starts chapter two.
 
 **The heat.** Delivering the packages triggers a 2-star wanted level. Police cruisers spawn on the road graph and chase you. The reliable escape is distance: keep driving and put more than 70 m between you and every cruiser for 10 seconds. Each 10-second gap removes one star; when the last star goes, the mission pays out and the chapter completes.
 
-> **Do not wreck the Vortex GT during the garage delivery.** Unlike the theft stage, the delivery stage does not respawn a replacement. If the car is destroyed on the way, there is no car left to deliver. Load a save made before the loss, or start a new game if the autosave has already overwritten it.
+> **Wrecking a mission vehicle is safe.** If the Vortex GT or the armored van is destroyed during any stage, a replacement appears at its original spawn point (the docks) and the marker points you back to it. Dying while it is parked also keeps the car in the world; the marker switches to `Get back in the …` until you are driving again.
 
 ## The courier job
 
-Walk up to a **van** on foot and press `E` when the courier prompt appears. The job is a two-leg run with a timer per leg: pick up the package at the cyan marker, then drop it at the next marker. Each leg starts around 75 seconds, so driving fast matters.
+Walk up to a **van** on foot and press `E` when the courier prompt appears. The job is a two-leg run with a timer per leg: pick up the package at the cyan marker, then drop it at the next marker. The pickup leg gives **70 seconds** and the drop-off gives **85 seconds**, so driving fast matters. The base pay is **$260–$340** plus a speed bonus of up to **$160**, and **40 XP**. Dying or being busted cancels the job cleanly and restores your story marker.
 
 The courier job is independent of the story and repeatable. Payouts scale with your level and reputation, so it is the quickest way to rebuild cash after buying a vehicle.
 
@@ -132,11 +137,13 @@ A repeatable side job for early cash. Taxis are yellow cars in traffic; the game
 
 1. Approach a taxi **on foot**. A prompt appears: `E Taxi job — earn cash driving fares`.
 2. Press `E`. A cyan marker appears at a nearby road intersection: pick up the passenger.
-3. Reach the pickup on foot or by car within **90 seconds**. The passenger gets in and a new cyan marker appears.
-4. Drive to the destination within **120 seconds**.
-5. The fare pays **$220–$339** and **25 XP**.
+3. Reach the pickup on foot or by car within **100 seconds**. The passenger gets in and a new cyan marker appears.
+4. Drive to the destination within **130 seconds**. You can get into the taxi after starting the job and drive it yourself.
+5. The fare pays **$200–$300** and **30 XP**.
 
 The job fails if either timer expires. You can start another one from any taxi. The taxi job is independent of the story, so it is a good way to fund armor and a pistol before the package run.
+
+**Broke and unarmed?** If you have less than **$60** and no ammo, the game keeps a taxi within about 90 m of you so the fare job is never unreachable. Dying or being busted during a timed job cancels it cleanly, restores your story marker and leaves no stale timer behind.
 
 ## Shops and services
 
@@ -144,15 +151,19 @@ Every shop is a street-front counter with a neon sign and a coloured pad in fron
 
 | Shop | District / position | Sells | Prices |
 | --- | --- | --- | --- |
-| **AMMU-NATION** | Downtown, south of the spire (75, 225) | Pistol, SMG, ammo, body armor | Pistol $300 · pistol ammo ×30 $60 · SMG $1,200 · SMG ammo ×60 $110 · armor $250 |
+| **AMMU-NATION** | Downtown, south of the spire (75, 225) | Pistol, SMG, ammo, body armor | Pistol $150 · pistol ammo ×30 $40 · SMG $900 · SMG ammo ×60 $90 · armor $120 |
 | **THREADS** | Downtown, south-east (225, 75) | Six outfits | Free |
-| **NEON AUTOS** | Downtown, north-west (-75, -75) | Vehicles delivered nearby | Sedan $1,800 · Thunder V8 $4,200 · Neon Blade $3,600 · Vortex GT $6,200 |
-| **BYTE BURGER** | Downtown, north-east (75, -75) | Food and medkits | Burger $25 (+25 health) · Medkit $120 (+60 health) |
-| **ST. NEON HOSPITAL** | Downtown, south-west (-225, 75) | Full treatment | $100 (restores all health) |
-| **SAFEHOUSE** | Downtown, north-east (225, -225) | Property, rest, save | $2,000 to buy · rest and save free once owned |
+| **NEON AUTOS** | Downtown, north-west (-75, -75) | Vehicles delivered nearby, repairs | Sedan $1,500 · Thunder V8 $3,500 · Neon Blade $3,000 · Vortex GT $5,200 · repairs $3 per missing health point (min $40, max $400) |
+| **BYTE BURGER** | Downtown, north-east (75, -75) | Food and medkits | Burger $25 (+25 health) · Medkit $100 (+60 health) |
+| **ST. NEON HOSPITAL** | Downtown, south-west (-225, 75) | Full treatment | $75 (restores all health) |
+| **SAFEHOUSE** | Downtown, north-east (225, -225) | Property, rest, save | $1,500 to buy · rest and save free once owned |
 | **GARAGE** | Downtown, north-west (-225, -225) | Mission drop-off | — |
 
 Buying a vehicle through Neon Autos spawns it at a nearby road node, not inside the showroom. Bought vehicles are added to your current session; they are not permanently stored in the save.
+
+**Repairs.** Drive into the Neon Autos forecourt and press `E` while still in the car. The shop adds a **Repair vehicle** row priced at **$3 per missing health point**, with a **$40 minimum** and a **$400 maximum**. A full-health car shows `FULL` and cannot be charged. Repairs are optional: destroyed mission cars are replaced automatically at the docks.
+
+**Hospital treatment.** A full heal at St. Neon Hospital costs **$75**. Dying also bills you 10% of your cash, capped at **$500**, and respawns you at the hospital with full health for free if you have no cash.
 
 Outfits can also be changed for free from the inventory screen (`I`). Clothing is cosmetic.
 
@@ -174,14 +185,14 @@ How the pursuit works:
 - Up to `min(4, wanted)` police cruisers are kept in the world, spawning on roads near you.
 - Cruisers follow the road graph toward you, ram, and fire when within about 30 m. Their shots damage health and armor.
 - **Escaping:** when no cruiser is within 70 m for 10 seconds, you lose one star. Repeat until clear. Putting blocks and side streets between you and the cruisers helps, because police drive the road grid rather than cutting across plazas.
-- **Busted:** a cruiser within 9 m while you are on foot, or within 16 m while you are in a car moving slower than 4 m/s, busts you. A bust costs 10% of your cash, halves your pistol ammo and clears the wanted level.
-- **Wasted:** health reaching zero costs 10% of your cash, clears the wanted level and respawns you at St. Neon Hospital with full health.
+- **Busted:** a cruiser within 9 m while you are on foot, or within 16 m while you are in a car moving slower than 4 m/s, busts you. A bust costs 10% of your cash (capped at $500), halves your pistol ammo and clears the wanted level.
+- **Wasted:** health reaching zero costs 10% of your cash (capped at $500), clears the wanted level and respawns you at St. Neon Hospital with full health.
 
 Police gunfire is the main threat in a long chase. Armor is worth buying before you deliberately raise heat.
 
 ## The safehouse
 
-The safehouse is a purple storefront in the north-east. It becomes yours when you finish the story chapter, or you can buy it earlier for **$2,000**.
+The safehouse is a purple storefront in the north-east. It becomes yours when you finish the story chapter, or you can buy it earlier for **$1,500**.
 
 Once owned, the safehouse menu offers:
 
@@ -198,19 +209,20 @@ The safehouse does not store vehicles in this build. It is a heal-and-save point
 - Saves live in browser `localStorage` under `neoncity_save_v1`; settings use `neoncity_settings_v1`.
 - There is one slot and no cloud sync. Clearing site data deletes the save. Private browsing may block storage.
 - Loading a save mid-chapter restarts the current story stage at its checkpoint (the objective and marker are recreated). Progress in money, weapons, property and level is kept.
-- Checkpoints are coarse: reloading during the car-delivery stage recreates the garage marker but not the mission car, so that stage can become unplayable. Save before starting the delivery run.
+- Loading a save mid-delivery recreates the mission car at its spawn point (the docks) if it is missing, and the marker points you back to it. You no longer need to restart a chapter because a car was lost.
 
 ## Money, XP and progression
 
-- **Cash** comes from missions, taxi and courier fares, and the starting $350. It is spent in shops.
-- **XP** comes from mission payouts and taxi fares. The level curve is `floor(120 × level^1.45)`: level 1→2 needs 120 XP, 2→3 about 327 XP, 3→4 about 590 XP, and so on.
+- **Cash** comes from missions, taxi and courier fares, and the starting $300. It is spent in shops.
+- **One taxi fare is enough for a pistol, 30 rounds and body armor.** The starting $300 plus the $200 minimum fare covers the $310 kit with cash left over. The two story chapters pay **$10,100** in total, so no job grind is required between missions.
+- **XP** comes from mission payouts, taxi and courier fares. The level curve is `floor(120 × level^1.45)`: level 1→2 needs 120 XP, 2→3 about 327 XP, 3→4 about 590 XP, and so on.
 - Each level grants +1 reputation. Reputation and level are shown in the inventory.
 - Weapons persist in the save. Ammo is per weapon. Armor persists until it absorbs damage.
-- Story rewards total **$7,200** and **940 XP** across both chapters.
+- Story rewards total **$10,100** and **1,270 XP** across both chapters.
 
 ## Tips
 
-- **Do the taxi job first.** A couple of fares pays for body armor and pistol ammo before the story's package run.
+- **Do the taxi job first.** One fare pays for a pistol, ammo and body armor before the story's package run.
 - **Buy armor, not just guns.** Armor absorbs 70% of damage and makes police gunfire survivable.
 - **Sprint is free.** `Shift` raises your speed from 4.4 to 8.2 m/s and does not drain stamina.
 - **Use the minimap arrow.** It points where your character faces, while the map is north-up; the mission marker turns into an edge arrow when it is off-screen.
@@ -219,7 +231,7 @@ The safehouse does not store vehicles in this build. It is a heal-and-save point
 - **Melee is a 2.7 m cone.** You must be close and roughly facing the pedestrian.
 - **Cars take damage.** Hard impacts hurt the car and you. There is no vehicle health bar, so treat repeated crashes as a warning and swap cars before the current one is destroyed.
 - **Packages need proximity, not speed.** Park and walk onto the marker; driving past at speed may miss the 5 m radius.
-- **Save before a fight.** Pause → SAVE GAME is instant and free. Autosave only runs every minute.
+- **Save before a fight.** Pause → SAVE GAME is instant and free. Autosave only runs every minute. Pause → HOW TO PLAY reopens the tutorial if you forget a control.
 - **Watch the clock.** A full day is 12 real minutes. Night is atmospheric but does not change police behaviour; headlights and street lights are cosmetic.
 - **Weather is cosmetic too.** Rain, fog and storms change visibility and mood, not handling or damage.
 

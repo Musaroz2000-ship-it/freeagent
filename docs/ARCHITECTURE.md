@@ -14,6 +14,7 @@ src/game.js           Game class: renderer, loop, camera, combat, police, econom
 src/core/
   input.js            keyboard, mouse, pointer lock, touch joystick and buttons
   state.js            default save/settings, localStorage Store, XP curve, outfits
+  economy.js          single source of truth for cash, prices, payouts, fees, job timers
   audio.js            WebAudio synth music, engine, rain, siren, sound effects
 src/world/
   city.js             city grid, road graph, buildings, landmarks, props, shops, colliders
@@ -23,11 +24,12 @@ src/entities/
   vehicle.js          vehicle specs, mesh, arcade physics, road-graph AI
   npc.js              pedestrians, traffic, police pursuit, spawn/recycle
 src/systems/
-  missions.js         story stage machine, markers, taxi job
+  missions.js         story stage machine, markers, taxi/courier jobs, softlock recovery
 src/ui/
   hud.js              health/money/stars, minimap, big map, prompts, toasts
-  menus.js            main/pause/settings/map/inventory/shop/game-over screens
-tests/gameplay.mjs    22 headless Chromium checks
+  menus.js            main/pause/settings/tutorial/map/inventory/shop/game-over screens
+tests/gameplay.mjs    gameplay regression checks
+tests/balance.mjs     economy, tutorial and softlock regression checks
 vendor/three.module.js vendored Three.js
 ```
 

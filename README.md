@@ -72,14 +72,14 @@ Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) 
 
 **Gameplay**
 - Three-mission story chapter: steal a car, collect packages, lose the cops; rewards money, XP and the safehouse.
-- Repeatable taxi job with pickup and destination.
-- Economy: cash, weapon shop, ammo, armor, clothing, vehicle dealership, property purchase, hospital.
+- Repeatable taxi and courier jobs with timers, speed bonuses and softlock-safe cancellation.
+- Economy: cash, weapon shop, ammo, armor, clothing, vehicle dealership, vehicle repairs, property purchase, hospital.
 - Progression: XP, levels, reputation.
 - Save/load with autosave and manual save, continue from main menu.
 - Combat: melee, pistol, SMG, tracers, muzzle flash, hit reactions.
 
 **UI**
-- Health/armor bars, money, wanted stars, weapon/ammo, minimap, speedometer, objective panel, dialogue box, notifications, pause menu, settings, city map, inventory, shop screens, game-over screens.
+- Health/armor bars, money, wanted stars, weapon/ammo, minimap, speedometer, objective panel, dialogue box, notifications, pause menu, settings, first-run tutorial, city map, inventory, shop screens, game-over screens.
 - Touch controls: dead-zoned joystick, sprint/jump/attack/interact, weapon cycle and medkit buttons, landscape and portrait layouts with notch-safe insets.
 
 ## Technology

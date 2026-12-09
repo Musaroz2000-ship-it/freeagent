@@ -10,6 +10,7 @@ import { Menus } from './ui/menus.js';
 import { Input } from './core/input.js';
 import { AudioSystem } from './core/audio.js';
 import { xpForLevel } from './core/state.js';
+import { PRICES, FEES } from './core/economy.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -133,6 +134,7 @@ export class Game {
       if (e.code === 'Escape') {
         if (this.inGame) {
           if (this.dialogOpen) return;
+          if (this.menus.current === 'screen-tutorial') { this.menus.closeTutorial(); return; }
           if (this.menus.current === 'screen-settings') { this.menus.show(this.menus.settingsReturn === 'pause' ? 'screen-pause' : 'screen-menu'); return; }
           if (this.menus.current === 'screen-map') { this.menus.closeMap(); this.resume(); return; }
           if (this.menus.current === 'screen-inventory') { this.menus.hide('screen-inventory'); this.resume(); return; }
@@ -211,6 +213,12 @@ export class Game {
     this.clock.getDelta();
     this.running = true;
     this._loop();
+    if (isNew && !this.store.hasSeenTutorial()) {
+      this.tutorialOpen = true;
+      this.paused = true;
+      this.input.releaseLock();
+      this.menus.openTutorial('game');
+    }
     if (isNew) this.saveGame();
   }
 
@@ -226,6 +234,7 @@ export class Game {
     if (!this.inGame) return;
     this.menus.hideAll();
     this.paused = false;
+    this.tutorialOpen = false;
     this.clock.getDelta();
     this.input.requestLock();
   }
@@ -296,9 +305,15 @@ export class Game {
       this.audio.updateEngine(true, Math.min(1, Math.abs(v.speed) / v.spec.maxSpeed));
       this.hud.setSpeed(Math.abs(v.speed) * 3.6, v.speed < -0.5 ? 'R' : 'D');
       this.hud.setAiming(false);
-      this.hud.setPrompt(this.input.isTouch ? 'Exit vehicle' : '<kbd>F</kbd> Exit vehicle');
-      const touchExit = this.input.isTouch && this.input.interactPressed();
-      if (this.input.enterExitPressed() || touchExit) this.exitVehicle();
+      const shop = this.city.shopAt(v.pos.x, v.pos.z);
+      const interact = this.input.interactPressed();
+      if (shop) {
+        this.hud.setPrompt(`<kbd>E</kbd> ${shop.name} — ${shop.desc}`);
+        if (interact) { this.openShop(shop); return; }
+      } else {
+        this.hud.setPrompt(this.input.isTouch ? 'Exit vehicle' : '<kbd>F</kbd> Exit vehicle');
+      }
+      if (this.input.enterExitPressed() || (this.input.isTouch && interact && !shop)) this.exitVehicle();
       if (v.health <= 0) this.onVehicleDestroyed(v);
     } else {
       this.player.update(dt, this.input, this.camYaw, this);
@@ -626,11 +641,13 @@ export class Game {
     this.bustedCooldown = 5;
     this.audio.sfx('wasted');
     this.player.dead = false;
-    this.state.money = Math.max(0, Math.floor(this.state.money * 0.9));
+    const fee = Math.min(FEES.bustedCap, Math.floor(this.state.money * FEES.bustedFraction));
+    this.state.money = Math.max(0, this.state.money - fee);
     this.state.wanted = 0;
     this.state.ammo.pistol = Math.max(0, Math.floor(this.state.ammo.pistol * 0.5));
     this.npcs.clearWanted();
-    this.menus.showGameOver('BUSTED', 'The NCPD took you in. A fine was deducted from your cash.');
+    this.missions?.cancelTimedJobs('you were busted');
+    this.menus.showGameOver('BUSTED', `The NCPD took you in. A $${fee} fine was deducted from your cash.`);
     this.paused = true;
     this.input.releaseLock();
     this.hud.setWanted(0);
@@ -642,10 +659,14 @@ export class Game {
     if (this.wastedCooldown > 0) return;
     this.wastedCooldown = 5;
     this.audio.sfx('wasted');
-    this.state.money = Math.max(0, Math.floor(this.state.money * 0.9));
+    const fee = Math.min(FEES.wastedCap, Math.floor(this.state.money * FEES.wastedFraction));
+    this.state.money = Math.max(0, this.state.money - fee);
     this.state.wanted = 0;
     this.npcs.clearWanted();
-    this.menus.showGameOver('WASTED', 'You woke up in St. Neon Hospital. Medical bills were deducted.');
+    this.missions?.cancelTimedJobs('you were wasted');
+    this.menus.showGameOver('WASTED', fee > 0
+      ? `You woke up in St. Neon Hospital. A $${fee} medical bill was deducted.`
+      : 'You woke up in St. Neon Hospital. With no cash there was no medical bill.');
     this.paused = true;
     this.input.releaseLock();
     this.hud.setWanted(0);
@@ -696,6 +717,7 @@ export class Game {
       const i = arr.indexOf(v);
       if (i >= 0) arr.splice(i, 1);
     }
+    this.missions?.handleVehicleDestroyed(v);
   }
 
   onPedKilledByPlayer() {
@@ -762,13 +784,34 @@ export class Game {
   }
 
   purchaseProperty() {
-    if (this.state.money < 2000) { this.hud.toast('Not enough cash', 'bad'); return; }
-    this.state.money -= 2000;
+    if (this.state.money < PRICES.safehouse) { this.hud.toast('Not enough cash', 'bad'); return; }
+    this.state.money -= PRICES.safehouse;
     this.state.property = true;
     this.hud.toast('Safehouse purchased! You can now save and rest here.', 'good');
     this.audio.sfx('cash');
     this.hud.setMoney(this.state.money);
     this.saveGame();
+  }
+
+  repairCost(v) {
+    if (!v) return 0;
+    const missing = Math.max(0, 100 - v.health);
+    if (missing < 0.5) return 0;
+    return Math.min(FEES.repairMax, Math.max(FEES.repairMin, Math.ceil(missing * FEES.repairPerPoint)));
+  }
+
+  repairVehicle(v) {
+    if (!v) return false;
+    const cost = this.repairCost(v);
+    if (cost <= 0) { this.hud.toast('Vehicle is already at full condition', 'good'); return false; }
+    if (this.state.money < cost) { this.hud.toast('Not enough cash', 'bad'); return false; }
+    this.state.money -= cost;
+    v.health = 100;
+    this.hud.setMoney(this.state.money);
+    this.hud.toast(`Vehicle repaired (-$${cost})`, 'good');
+    this.audio.sfx('cash');
+    this.saveGame();
+    return true;
   }
 
   useMedkit() {

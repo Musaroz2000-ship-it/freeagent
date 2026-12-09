@@ -1,28 +1,29 @@
 import { CLOTHES } from '../core/state.js';
+import { PRICES } from '../core/economy.js';
 
 const $ = (id) => document.getElementById(id);
 
 const SHOP_STOCK = {
   weapon: [
-    { id: 'pistol', name: 'Pistol', desc: 'Reliable sidearm', price: 300, kind: 'weapon' },
-    { id: 'pistol-ammo', name: 'Pistol ammo x30', desc: '9mm rounds', price: 60, kind: 'ammo', weapon: 'pistol', count: 30 },
-    { id: 'smg', name: 'SMG', desc: 'Full-auto, fast fire rate', price: 1200, kind: 'weapon' },
-    { id: 'smg-ammo', name: 'SMG ammo x60', desc: '9mm rounds', price: 110, kind: 'ammo', weapon: 'smg', count: 60 },
-    { id: 'armor', name: 'Body armor', desc: 'Absorbs 70% of damage', price: 250, kind: 'armor' },
+    { id: 'pistol', name: 'Pistol', desc: 'Reliable sidearm', price: PRICES.pistol, kind: 'weapon' },
+    { id: 'pistol-ammo', name: 'Pistol ammo x30', desc: '9mm rounds', price: PRICES.pistolAmmo, kind: 'ammo', weapon: 'pistol', count: PRICES.pistolAmmoCount },
+    { id: 'smg', name: 'SMG', desc: 'Full-auto, fast fire rate', price: PRICES.smg, kind: 'weapon' },
+    { id: 'smg-ammo', name: 'SMG ammo x60', desc: '9mm rounds', price: PRICES.smgAmmo, kind: 'ammo', weapon: 'smg', count: PRICES.smgAmmoCount },
+    { id: 'armor', name: 'Body armor', desc: 'Absorbs 70% of damage', price: PRICES.armor, kind: 'armor' },
   ],
   clothes: [],
   cars: [
-    { id: 'sedan', name: 'Sedan', desc: 'Balanced daily driver', price: 1800, kind: 'car', type: 'sedan' },
-    { id: 'sports', name: 'Vortex GT', desc: 'Top speed 195 km/h', price: 6200, kind: 'car', type: 'sports' },
-    { id: 'muscle', name: 'Thunder V8', desc: 'Raw power', price: 4200, kind: 'car', type: 'muscle' },
-    { id: 'motorcycle', name: 'Neon Blade', desc: 'Fastest thing on two wheels', price: 3600, kind: 'car', type: 'motorcycle' },
+    { id: 'sedan', name: 'Sedan', desc: 'Balanced daily driver', price: PRICES.cars.sedan, kind: 'car', type: 'sedan' },
+    { id: 'sports', name: 'Vortex GT', desc: 'Top speed 195 km/h', price: PRICES.cars.sports, kind: 'car', type: 'sports' },
+    { id: 'muscle', name: 'Thunder V8', desc: 'Raw power', price: PRICES.cars.muscle, kind: 'car', type: 'muscle' },
+    { id: 'motorcycle', name: 'Neon Blade', desc: 'Fastest thing on two wheels', price: PRICES.cars.motorcycle, kind: 'car', type: 'motorcycle' },
   ],
   food: [
-    { id: 'burger', name: 'Byte Burger', desc: 'Restores 25 health', price: 25, kind: 'heal', amount: 25 },
-    { id: 'medkit', name: 'Medkit', desc: 'Restores 60 health', price: 120, kind: 'heal', amount: 60 },
+    { id: 'burger', name: 'Byte Burger', desc: 'Restores 25 health', price: PRICES.burger, kind: 'heal', amount: 25 },
+    { id: 'medkit', name: 'Medkit', desc: 'Restores 60 health', price: PRICES.medkit, kind: 'heal', amount: 60 },
   ],
   hospital: [
-    { id: 'fullheal', name: 'Full treatment', desc: 'Restore all health', price: 100, kind: 'heal', amount: 100 },
+    { id: 'fullheal', name: 'Full treatment', desc: 'Restore all health', price: PRICES.hospital, kind: 'heal', amount: 100 },
   ],
   safehouse: [],
   garage: [],
@@ -33,6 +34,7 @@ export class Menus {
     this.game = game;
     this.stack = [];
     this.settingsReturn = 'menu';
+    this.tutorialReturn = 'pause';
     this._bind();
   }
 
@@ -48,8 +50,10 @@ export class Menus {
 
     click('btn-resume', () => g.resume());
     click('btn-save', () => { g.saveGame(); g.hud.toast('Game saved', 'good'); });
+    click('btn-pause-tutorial', () => this.openTutorial('pause'));
     click('btn-pause-settings', () => this.openSettings('pause'));
     click('btn-quit', () => g.quitToMenu());
+    click('btn-tutorial-close', () => this.closeTutorial());
 
     click('btn-settings-back', () => {
       this._applySettings();
@@ -123,6 +127,21 @@ export class Menus {
     this.settingsReturn = returnTo;
     this.syncSettingsUI();
     this.show('screen-settings');
+  }
+
+  openTutorial(returnTo = 'pause') {
+    this.tutorialReturn = returnTo;
+    this.show('screen-tutorial');
+  }
+
+  closeTutorial() {
+    this.game.store.markTutorialSeen();
+    if (this.tutorialReturn === 'game') {
+      this.game.tutorialOpen = false;
+      this.game.resume();
+    } else {
+      this.show('screen-pause');
+    }
   }
 
   openMap() {
@@ -204,7 +223,7 @@ export class Menus {
       }
     } else if (shop.type === 'safehouse') {
       if (!st.property) {
-        addItem({ name: 'Buy safehouse', desc: 'A place to save and rest', price: 2000 }, st.money < 2000, () => g.purchaseProperty());
+        addItem({ name: 'Buy safehouse', desc: 'A place to save and rest', price: PRICES.safehouse }, st.money < PRICES.safehouse, () => g.purchaseProperty());
       } else {
         addItem({ name: 'Rest until morning', desc: 'Heal and advance time to 08:00', price: 0 }, false, () => g.restAtSafehouse(), 'REST');
         addItem({ name: 'Save game', desc: 'Autosave is also on', price: 0 }, false, () => g.saveGame(), 'SAVE');
@@ -221,6 +240,16 @@ export class Menus {
         let label = null;
         if (item.kind === 'weapon' && st.weapons[item.id]) { disabled = true; label = 'OWNED'; }
         addItem(item, disabled, () => g.purchase(item), label);
+      }
+      const driven = g.player.inVehicle;
+      if (shop.type === 'cars' && driven) {
+        const cost = g.repairCost(driven);
+        addItem(
+          { name: 'Repair vehicle', desc: `Restore the ${driven.spec.name} to full condition`, price: cost },
+          cost <= 0 || st.money < cost,
+          () => g.repairVehicle(driven),
+          cost <= 0 ? 'FULL' : `$${cost}`
+        );
       }
     }
     $('shop-money').textContent = `Cash: $${st.money.toLocaleString('en-US')}`;

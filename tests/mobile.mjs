@@ -29,9 +29,12 @@ const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
 async function boot(viewport) {
   await page.setViewport(viewport);
   await page.goto(URL, { waitUntil: 'networkidle2', timeout: 60000 });
-  await page.evaluate(() => localStorage.setItem('neoncity_settings_v1', JSON.stringify({
-    quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: false,
-  })));
+  await page.evaluate(() => {
+    localStorage.setItem('neoncity_settings_v1', JSON.stringify({
+      quality: 'low', shadows: false, volume: 0, sensitivity: 100, invertY: false, showFps: false,
+    }));
+    localStorage.setItem('neoncity_tutorial_v1', 'true');
+  });
   await page.reload({ waitUntil: 'networkidle2' });
   await page.waitForFunction(() => window.__game && window.__game.city, { timeout: 60000 });
   await page.evaluate(() => document.getElementById('btn-new').click());

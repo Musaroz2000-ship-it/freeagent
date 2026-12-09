@@ -25,6 +25,7 @@ page.on('requestfailed', (r) => errors.push(`REQFAIL: ${r.url()} ${r.failure()?.
 
 await page.goto(URL, { waitUntil: 'networkidle2', timeout: 60000 });
 await page.waitForFunction(() => window.__game && window.__game.city, { timeout: 60000 });
+await page.evaluate(() => localStorage.setItem('neoncity_tutorial_v1', 'true'));
 
 const menuVisible = await page.evaluate(() => !document.getElementById('screen-menu').classList.contains('hidden'));
 console.log('menu visible:', menuVisible);
