@@ -6,7 +6,9 @@
   "scripts": {
     "start": "python3 -m http.server 12000",
     "serve": "python3 -m http.server 12000",
-    "test": "node tests/smoke.mjs"
+    "test": "node tests/smoke.mjs",
+    "test:gameplay": "node tests/gameplay.mjs",
+    "perf": "node tests/perf.mjs"
   },
   "keywords": [],
   "type": "module",
