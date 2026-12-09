@@ -2,7 +2,7 @@
 
 NEON CITY is a browser open-world crime game. You arrive in a rain-slicked city with $350, no reputation and one name to look up: Rex. Everything else — cars, guns, clothes, property — you take, buy or earn.
 
-This guide covers how to start, the controls, the story chapter, the taxi job, shops, the wanted system, the safehouse, saving and a few things that are easy to miss.
+This guide covers how to start, the controls, the two story chapters, the taxi and courier jobs, shops, the wanted system, the safehouse, saving and a few things that are easy to miss.
 
 ![Downtown at midday](screenshot-day.jpg)
 
@@ -30,7 +30,7 @@ The first objective is a short walk: Rex is waiting at the Neon Spire plaza, a f
 | Jump | `Space` |
 | Attack / shoot | Left mouse or `J` |
 | Aim (with pistol or SMG) | Hold right mouse |
-| Interact — shops, taxi job | `E` or `Enter` |
+| Interact — shops, jobs, missions | `E` or `Enter` |
 | Advance dialogue | `Space` or `Enter` |
 | Enter / exit vehicle | `F` |
 | Brake while driving | `Space` |
@@ -53,10 +53,14 @@ The game detects coarse pointers and shows a touch layout automatically.
 | Sprint | `»` button |
 | Jump | `⤒` button |
 | Attack / shoot | `👊` button |
-| Interact — shops, taxi job | `E` button |
+| Interact — shops, jobs, missions | `E` button |
+| Enter / exit vehicle | `E` button near or inside a car |
+| Cycle weapon | `FST / PST / SMG` button |
+| Use medkit | `+` button |
+| Map, inventory | pause menu (`☰`) |
 | Pause | `☰` button |
 
-Tap the `👊` button (or press `Space` / `Enter` on a keyboard) to advance dialogue.
+Tap the `👊` button (or press `Space` / `Enter` on a keyboard) to advance dialogue. The joystick has a small dead zone, so a light touch does not move the player.
 
 > **Touch build caveats.** This build exposes the main movement and combat buttons, but a few actions still have keyboard-only bindings: entering/exiting vehicles (`F`), switching weapons (`1`/`2`/`3`), the map (`M`), the inventory (`I`) and medkits (`H`). The pause menu offers save, settings and quit. A hybrid device with a keyboard, or a future touch binding, is needed for those actions.
 
@@ -76,9 +80,9 @@ Tap the `👊` button (or press `Space` / `Enter` on a keyboard) to advance dial
 | Speedometer | Appears while driving, in km/h, with `D` or `R` gear. |
 | Context prompt | Shows the key and action available nearby. |
 
-## The story chapter: "Neon Heist"
+## The story chapters
 
-The story is a linear six-stage chapter, followed by free roam. A yellow ring, light beam and floating diamond mark the current objective. Walk into the ring (or drive into it, where noted) to advance. If you open the map with `M`, the objective is the yellow dot.
+The story runs as two chapters of three missions each, followed by free roam. Chapter two starts automatically after the first chapter's closing dialogue. A yellow ring, light beam and floating diamond mark the current objective. Walk into the ring (or drive into it, where noted) to advance. If you open the map with `M`, the objective is the yellow dot.
 
 | Stage | Objective | Where | What to do | Reward |
 | --- | --- | --- | --- | --- |
@@ -88,7 +92,19 @@ The story is a linear six-stage chapter, followed by free roam. A yellow ring, l
 | 4 | Collect 3 packages | Docks, beach and stadium | Visit each marker in turn. Get within about 5 m; the marker moves to the next package. | — |
 | 5 | Deliver the packages | Garage | Reach the garage marker with the packages. | **+$900**, +120 XP |
 | 6 | Lose the police | Anywhere | The job sets you to a 2-star wanted level. Break line of sight and get more than 70 m from every police unit until the stars clear. | **+$1,500**, +200 XP |
-| 7 | Free roam | — | The safehouse becomes yours, the chapter banner appears and you can keep playing, earning and buying. | Safehouse |
+
+Finishing stage 6 makes the safehouse yours and starts chapter two.
+
+### Chapter two: "Viper Vendetta"
+
+| Stage | Objective | Where | What to do | Reward |
+| --- | --- | --- | --- | --- |
+| 7 | Meet the client | Stadium, east side | Walk into the cyan marker. The client briefs you, then the ambush starts. | — |
+| 7 | Protect the client | Stadium junction | Stay within 60 m of the client for 45 seconds at a 3-star wanted level. Leaving the ring pauses the timer and warns you. | **+$1,200**, +160 XP |
+| 8 | Steal the armored van | Docks | The van sits at the docks marker. Get in, then drive it to the garage. A wrecked van is replaced at the docks. | — |
+| 8 | Deliver the van | Garage | Arrive inside the van. | **+$1,500**, +180 XP |
+| 9 | Lose the final pursuit | Anywhere | A 4-star pursuit starts. Clear all stars to finish the chapter. | **+$2,500**, +300 XP |
+| 10 | Free roam | — | Both chapters are done. Keep playing, buy property, run jobs. | — |
 
 ### Stage-by-stage notes
 
@@ -103,6 +119,12 @@ The story is a linear six-stage chapter, followed by free roam. A yellow ring, l
 **The heat.** Delivering the packages triggers a 2-star wanted level. Police cruisers spawn on the road graph and chase you. The reliable escape is distance: keep driving and put more than 70 m between you and every cruiser for 10 seconds. Each 10-second gap removes one star; when the last star goes, the mission pays out and the chapter completes.
 
 > **Do not wreck the Vortex GT during the garage delivery.** Unlike the theft stage, the delivery stage does not respawn a replacement. If the car is destroyed on the way, there is no car left to deliver. Load a save made before the loss, or start a new game if the autosave has already overwritten it.
+
+## The courier job
+
+Walk up to a **van** on foot and press `E` when the courier prompt appears. The job is a two-leg run with a timer per leg: pick up the package at the cyan marker, then drop it at the next marker. Each leg starts around 75 seconds, so driving fast matters.
+
+The courier job is independent of the story and repeatable. Payouts scale with your level and reputation, so it is the quickest way to rebuild cash after buying a vehicle.
 
 ## The taxi job
 
@@ -180,11 +202,11 @@ The safehouse does not store vehicles in this build. It is a heal-and-save point
 
 ## Money, XP and progression
 
-- **Cash** comes from missions, taxi fares and the starting $350. It is spent in shops.
+- **Cash** comes from missions, taxi and courier fares, and the starting $350. It is spent in shops.
 - **XP** comes from mission payouts and taxi fares. The level curve is `floor(120 × level^1.45)`: level 1→2 needs 120 XP, 2→3 about 327 XP, 3→4 about 590 XP, and so on.
 - Each level grants +1 reputation. Reputation and level are shown in the inventory.
 - Weapons persist in the save. Ammo is per weapon. Armor persists until it absorbs damage.
-- Mission rewards total **$3,000** and **400 XP** for the chapter.
+- Story rewards total **$7,200** and **940 XP** across both chapters.
 
 ## Tips
 
@@ -217,7 +239,7 @@ The game targets desktop Chromium. Mobile Safari and older integrated GPUs may s
 
 - Buildings are solid blocks; there are no enterable interiors. Shops and services are street-front counters.
 - Traffic and pedestrians avoid buildings but do not plan long routes.
-- The taxi job and story are the only scripted activities; the rest of the city is free roam.
+- The taxi job, courier job and two story chapters are the only scripted activities; the rest of the city is free roam.
 - Touch controls cover movement, combat and interaction, but not vehicle entry, weapon switching, map or inventory (see the caveat above).
 - Audio is generated in code: no licensed music or voice acting.
 - One save slot, stored locally in the browser.

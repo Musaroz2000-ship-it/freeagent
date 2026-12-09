@@ -72,7 +72,7 @@ this.render(dt);
 
 1. Tick busted/wasted cooldowns and playtime; advance the clock (`24 h` per 12 real minutes).
 2. Consume mouse/touch look deltas and update camera yaw/pitch.
-3. `env.update()` → `nightFactor`; `city.update()` → night emissives, light pools, ferris wheel.
+3. `env.update()` → `nightFactor`; `city.update(dt, nightFactor, rainIntensity)` → night emissives, light pools, wet-road reflections, ferris wheel.
 4. Audio rain and siren levels.
 5. Player-on-foot or vehicle branch:
    - On foot: `player.update()`, interactions (shop/taxi prompts), `F` to enter a vehicle.
@@ -196,14 +196,16 @@ The game uses plain classes and arrays, not an ECS.
 
 ## Mission system
 
-`src/systems/missions.js` implements the chapter as an integer stage machine (`stage 0..6`). Each stage sets an objective string and a marker:
+`src/systems/missions.js` implements both chapters as one integer stage machine (`stage 0..10`). Stages 0-6 are chapter one, 7-10 chapter two; `chapter` is derived from the stage. Each stage sets an objective string and a marker:
 
 - `createMarker(x, z, color)` builds a torus ring, a translucent beam and a floating octahedron, and stores it as `activeMarker` for the HUD/map.
 - `setStage(n)` writes `game.state.missionStage`, updates the objective, and creates/removes markers and the mission car.
 - `update(dt)` runs proximity checks for the current stage and advances when the player is close enough. Rewards call `completeMission(reward, xp)`, which adds money and XP and fires a toast.
 - `getSaveState()` / `loadSaveState()` persist only the stage and flags. Loading mid-chapter calls `setStage(stage)`, which recreates that stage's marker, mission car or package list. Package collection progress inside stage 3 is not persisted.
 
-The taxi job is a small sub-state machine inside the same class: `taxi = { vehicle, phase, pickup, destination, timer }`. Phase `pickup` → `drive`, each with a timer and a proximity check, then a fare payout. It runs even when the story has not started.
+Chapter two adds two extra state objects: `protect = { timer, x, z, radius }` for the stadium defence (the timer only counts while the player is inside the radius) and `chapterCar` for the armored-van stage, which respawns at the docks if it is wrecked.
+
+Side jobs are sub-state machines inside the same class. The taxi job uses `taxi = { vehicle, phase, pickup, destination, timer }` with phase `pickup` → `drive`. The courier job uses `courier = { vehicle, phase, pickup, destination, timer, runs }`, saved through `state.courierJob` and restored by `restoreCourier()`. Both run even when the story has not started and pay out with level/reputation multipliers.
 
 ## Save format
 
@@ -379,6 +381,14 @@ python3 -m http.server 12000 &
 node tests/gameplay.mjs
 ```
 
-The 22 checks cover boot, movement, jump, vehicle enter/drive/exit, speedometer, shooting and ammo, wanted levels, police spawning, shop purchases, the full six-stage mission chain, the taxi job, save/continue and the mobile layout. The tests force low quality, no shadows and muted audio through `neoncity_settings_v1` to keep headless Chromium fast.
+Three suites run against `http://127.0.0.1:12000`:
+
+| Suite | Checks | Covers |
+| --- | --- | --- |
+| `tests/gameplay.mjs` | 35 | boot, movement, jump, vehicles, speedometer, shooting, wanted levels, police spawning, shops, both story chapters, taxi and courier jobs, save/continue, mobile layout |
+| `tests/deep.mjs` | 32 | police chase and BUSTED, respawn, vehicle destruction, menu/map/inventory/settings flows, shop purchases, weather states, day/night lighting, save of stage and jobs |
+| `tests/mobile.mjs` | 41 | touch joystick dead zone and clamping, button sizes, safe areas, portrait and landscape layouts, no page scroll |
+
+All three force low quality, no shadows and muted audio through `neoncity_settings_v1` to keep headless Chromium fast.
 
 For manual debugging, `window.__game` exposes `player`, `city`, `npcs`, `missions`, `hud`, `env`, `state`, `setWanted()`, `addMoney()`, `saveGame()` and the rest of the public methods used above.
