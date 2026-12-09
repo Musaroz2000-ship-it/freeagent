@@ -70,6 +70,7 @@ export class Game {
     };
     this.input.sensitivity = this.store.settings.sensitivity / 100;
     this.input.invertY = this.store.settings.invertY;
+    this.input.onGamepadChange = (pad) => this.onGamepadChange(pad);
 
     progress(0.1, 'Zoning districts…');
     await new Promise((r) => setTimeout(r, 20));
@@ -150,6 +151,20 @@ export class Game {
     });
     this.canvas.addEventListener('mousedown', () => this.audio.init());
     addEventListener('touchstart', () => this.audio.init(), { passive: true });
+  }
+
+  onGamepadChange(pad) {
+    const el = $('gamepad-hint');
+    if (!el) return;
+    clearTimeout(this._gpHintTimer);
+    if (!pad) { el.classList.add('hidden'); return; }
+    const ps = pad.layout === 'playstation';
+    $('gamepad-hint-title').textContent = ps ? 'PlayStation controller connected' : 'Xbox controller connected';
+    $('gamepad-hint-sub').textContent = ps
+      ? 'Left stick move · Right stick camera · R2 shoot · L2 aim · Cross jump · Square vehicle · Circle interact · Triangle sprint · L1/R1 weapons · Options pause'
+      : 'Left stick move · Right stick camera · RT shoot · LT aim · A jump · X vehicle · B interact · Y sprint · LB/RB weapons · Start pause';
+    el.classList.remove('hidden');
+    this._gpHintTimer = setTimeout(() => el.classList.add('hidden'), 7000);
   }
 
   resize() {
@@ -256,6 +271,7 @@ export class Game {
   }
 
   update(dt) {
+    this.input.pollGamepad();
     const st = this.state;
     this.bustedCooldown = Math.max(0, (this.bustedCooldown || 0) - dt);
     this.wastedCooldown = Math.max(0, (this.wastedCooldown || 0) - dt);
@@ -310,7 +326,8 @@ export class Game {
       if (this.input.enterExitPressed() || touchEnter) this.tryEnterVehicle();
     }
 
-    if (this.input.weaponPressed()) this.cycleWeapon();
+    const wdir = this.input.weaponDirection();
+    if (wdir) this.cycleWeapon(wdir);
     if (this.input.medkitPressed()) this.useMedkit();
 
     this.npcs.update(dt, this.player, this);
@@ -344,7 +361,9 @@ export class Game {
   }
 
   updateDialog(dt) {
-    if (this.input.pressed('Space') || this.input.pressed('Enter') || this.input.touch.attackPressed) {
+    this.input.pollGamepad();
+    if (this.input.pressed('Space') || this.input.pressed('Enter') || this.input.touch.attackPressed
+      || this.input.dialogAdvancePressed()) {
       this.advanceDialog();
     }
     this.input.endFrame();
@@ -554,11 +573,12 @@ export class Game {
     if (!silent) this.audio.sfx('ui');
   }
 
-  cycleWeapon() {
+  cycleWeapon(dir = 1) {
     const order = ['fists'];
     if (this.state.weapons.pistol) order.push('pistol');
     if (this.state.weapons.smg) order.push('smg');
-    const next = order[(order.indexOf(this.player.weapon) + 1) % order.length] || 'fists';
+    const n = order.length;
+    const next = order[((order.indexOf(this.player.weapon) + dir) % n + n) % n] || 'fists';
     this.selectWeapon(next);
   }
 

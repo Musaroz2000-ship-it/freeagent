@@ -166,7 +166,7 @@ export class Player {
       while (d < -Math.PI) d += Math.PI * 2;
       this.yaw += d * Math.min(1, dt * 12);
     }
-    this.aiming = input.mouse.right && !this.sprinting;
+    this.aiming = input.aimHeld() && !this.sprinting;
     if (this.aiming) this.yaw = camYaw + Math.PI;
 
     this._animate(moving, dt, this.onGround);

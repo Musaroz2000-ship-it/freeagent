@@ -64,6 +64,26 @@ Tap the `👊` button (or press `Space` / `Enter` on a keyboard) to advance dial
 
 > **Touch build caveats.** This build exposes the main movement and combat buttons, but a few actions still have keyboard-only bindings: entering/exiting vehicles (`F`), switching weapons (`1`/`2`/`3`), the map (`M`), the inventory (`I`) and medkits (`H`). The pause menu offers save, settings and quit. A hybrid device with a keyboard, or a future touch binding, is needed for those actions.
 
+### Gamepad (Xbox / PlayStation)
+
+Plug in or pair a controller and press a button. The game polls `navigator.getGamepads()` every frame, so no setup is required. A short hint appears when the pad connects, and the pause and settings screens list the bindings. Both sticks have a dead zone, so a resting thumb does not move or turn the camera.
+
+| Action | Xbox | PlayStation |
+| --- | --- | --- |
+| Move | Left stick | Left stick |
+| Look / orbit camera | Right stick | Right stick |
+| Attack / shoot | RT | R2 |
+| Aim (pistol or SMG) | LT | L2 |
+| Jump | A | Cross |
+| Enter / exit vehicle | X | Square |
+| Interact — shops, jobs, missions | B | Circle |
+| Sprint | Y | Triangle |
+| Cycle weapons | LB / RB | L1 / R1 |
+| Pause / resume | Start | Options |
+| Advance dialogue | D-pad | D-pad |
+
+The left stick also drives vehicles (push forward to accelerate, left and right to steer). Keyboard, mouse and touch input continue to work while a controller is connected, so you can mix them freely. The controller mapping is shown again under **SETTINGS** if you forget a button.
+
 ## HUD at a glance
 
 | Element | Meaning |

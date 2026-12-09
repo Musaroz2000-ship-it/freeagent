@@ -16,6 +16,11 @@
 <div id="app">
   <canvas id="game"></canvas>
 
+  <div id="gamepad-hint" class="hidden" role="status" aria-live="polite">
+    <div id="gamepad-hint-title"></div>
+    <div id="gamepad-hint-sub"></div>
+  </div>
+
   <div id="hud" class="hidden">
     <div id="hud-topleft">
       <div class="stat-row"><div class="bar health"><div id="health-fill"></div></div></div>
@@ -75,7 +80,7 @@
       <button class="mbtn" id="btn-settings">SETTINGS</button>
       <button class="mbtn" id="btn-credits">CREDITS</button>
     </div>
-    <div class="menu-footer">WASD move · Mouse look · E interact · F enter/exit vehicle · Shift sprint · 1/2 weapons · M map · Esc pause</div>
+    <div class="menu-footer">WASD move · Mouse look · E interact · F enter/exit vehicle · Shift sprint · 1/2 weapons · M map · Esc pause · Gamepad supported</div>
   </div>
 
   <div id="screen-pause" class="screen hidden">
@@ -85,6 +90,7 @@
       <button class="mbtn" id="btn-save">SAVE GAME</button>
       <button class="mbtn" id="btn-pause-settings">SETTINGS</button>
       <button class="mbtn danger" id="btn-quit">QUIT TO MENU</button>
+      <div class="pad-hint">Controller: <b>Start</b> resumes · <b>D-pad</b> advances dialogue</div>
     </div>
   </div>
 
@@ -97,6 +103,19 @@
       <div class="setting"><label>Mouse sensitivity</label><input type="range" id="set-sensitivity" min="20" max="300" value="100" /></div>
       <div class="setting"><label>Invert Y axis</label><input type="checkbox" id="set-inverty" /></div>
       <div class="setting"><label>Show FPS</label><input type="checkbox" id="set-fps" /></div>
+      <div class="pad-bindings" id="pad-bindings">
+        <h3>CONTROLLER</h3>
+        <div class="binding-row"><span>Move</span><span>Left stick</span></div>
+        <div class="binding-row"><span>Camera</span><span>Right stick</span></div>
+        <div class="binding-row"><span>Shoot / Aim</span><span>RT / R2 · LT / L2</span></div>
+        <div class="binding-row"><span>Jump</span><span>A / Cross</span></div>
+        <div class="binding-row"><span>Enter / exit vehicle</span><span>X / Square</span></div>
+        <div class="binding-row"><span>Interact</span><span>B / Circle</span></div>
+        <div class="binding-row"><span>Sprint</span><span>Y / Triangle</span></div>
+        <div class="binding-row"><span>Cycle weapons</span><span>LB / RB · L1 / R1</span></div>
+        <div class="binding-row"><span>Pause</span><span>Start / Options</span></div>
+        <div class="binding-row"><span>Advance dialogue</span><span>D-pad</span></div>
+      </div>
       <button class="mbtn" id="btn-settings-back">BACK</button>
     </div>
   </div>

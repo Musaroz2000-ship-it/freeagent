@@ -21,7 +21,7 @@ A neon-soaked city of six districts, drivable traffic, pedestrians with their ow
 | Economy | Weapon, clothing, food, vehicle and property shops, plus repeatable taxi and courier jobs |
 | Progression | Cash, XP, levels, reputation and a safehouse you can buy or earn |
 | Saving | Autosave plus manual save, with continue from the main menu |
-| Platform | Desktop mouse/keyboard and touch controls, served as a static site |
+| Platform | Desktop mouse/keyboard, touch controls and gamepad (Xbox / PlayStation), served as a static site |
 
 ## Documentation
 
@@ -34,20 +34,24 @@ Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) 
 
 ## Controls
 
-| Action | Desktop | Mobile |
-| --- | --- | --- |
-| Move | `W A S D` / arrows | left joystick |
-| Look / camera | mouse (click to lock pointer) | drag right side of screen |
-| Sprint | `Shift` | `»` button |
-| Jump | `Space` | `⤒` button |
-| Attack / shoot | left mouse / `J` | `👊` button |
-| Interact (shops, taxi, missions) | `E` | `E` button |
-| Enter / exit vehicle | `F` | `E` button near / inside a car |
-| Weapons | `1` fists, `2` pistol, `3` SMG | `FST / PST / SMG` button cycles |
-| Map | `M` | pause menu |
-| Inventory | `I` | pause menu |
-| Use medkit | `H` | `+` button |
-| Pause | `Esc` | `☰` button |
+| Action | Desktop | Mobile | Gamepad (Xbox / PlayStation) |
+| --- | --- | --- | --- |
+| Move | `W A S D` / arrows | left joystick | left stick |
+| Look / camera | mouse (click to lock pointer) | drag right side of screen | right stick |
+| Sprint | `Shift` | `»` button | Y / Triangle |
+| Jump | `Space` | `⤒` button | A / Cross |
+| Attack / shoot | left mouse / `J` | `👊` button | RT / R2 |
+| Aim (pistol or SMG) | hold right mouse | — | LT / L2 |
+| Interact (shops, taxi, missions) | `E` | `E` button | B / Circle |
+| Enter / exit vehicle | `F` | `E` button near / inside a car | X / Square |
+| Weapons | `1` fists, `2` pistol, `3` SMG | `FST / PST / SMG` button cycles | LB / RB · L1 / R1 |
+| Advance dialogue | `Space` / `Enter` | `👊` button | D-pad |
+| Map | `M` | pause menu | — |
+| Inventory | `I` | pause menu | — |
+| Use medkit | `H` | `+` button | Back / Share |
+| Pause | `Esc` | `☰` button | Start / Options |
+
+A controller is detected automatically. When one connects, a short on-screen hint names the layout and summarises the bindings; the pause screen and the settings screen list the full controller mapping. Both analogue sticks have a dead zone, so resting thumbs do not drift. Keyboard, mouse and touch controls stay active while a pad is connected.
 
 ## What is implemented
 
@@ -81,6 +85,7 @@ Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) 
 **UI**
 - Health/armor bars, money, wanted stars, weapon/ammo, minimap, speedometer, objective panel, dialogue box, notifications, pause menu, settings, city map, inventory, shop screens, game-over screens.
 - Touch controls: dead-zoned joystick, sprint/jump/attack/interact, weapon cycle and medkit buttons, landscape and portrait layouts with notch-safe insets.
+- Gamepad support (Xbox and PlayStation layouts): dead-zoned sticks, triggers, face buttons, bumpers, Start and D-pad, with a connection hint and binding lists in the pause and settings screens.
 
 ## Technology
 
@@ -104,11 +109,14 @@ python3 -m http.server 12000
 
 ## Tests
 
-Headless Chromium tests (Puppeteer) cover walking, jumping, vehicle entry/driving, combat, wanted levels, police spawns, shop purchases, the full mission chain, taxi job, save/continue and the mobile layout:
+Headless Chromium tests (Puppeteer) cover walking, jumping, vehicle entry/driving, combat, wanted levels, police spawns, shop purchases, the full mission chain, taxi job, save/continue and the mobile layout. A dedicated suite installs a fake `navigator.getGamepads()` and checks gamepad movement, camera, shooting, pause and the binding UI:
 
 ```bash
 npm install
 node tests/gameplay.mjs
+node tests/deep.mjs
+node tests/mobile.mjs
+node tests/gamepad.mjs
 ```
 
 ## Known limitations

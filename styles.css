@@ -198,6 +198,22 @@ canvas#game{position:absolute;inset:0;width:100%;height:100%;display:block;touch
   background:rgba(0,0,0,.4);padding:2px 6px;border-radius:4px}
 .credits-text{font-size:14px;line-height:1.6;color:var(--text);opacity:.9;text-align:center}
 
+/* ---------- controller ---------- */
+#gamepad-hint{position:absolute;left:50%;top:calc(var(--safe-t) + 16px);transform:translateX(-50%);z-index:45;
+  max-width:min(760px,94vw);padding:9px 16px;border-radius:12px;pointer-events:none;text-align:center;
+  background:rgba(6,10,20,.9);border:1px solid rgba(37,244,238,.5);
+  box-shadow:0 0 26px rgba(37,244,238,.25);animation:padHintIn .25s ease}
+@keyframes padHintIn{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
+#gamepad-hint-title{font-size:13px;font-weight:800;letter-spacing:2px;color:var(--cyan);text-transform:uppercase}
+#gamepad-hint-sub{margin-top:4px;font-size:11px;line-height:1.4;color:var(--muted)}
+.pad-bindings{margin-top:6px;padding-top:10px;border-top:1px solid rgba(37,244,238,.25);
+  display:flex;flex-direction:column;gap:4px}
+.pad-bindings h3{margin:0 0 2px;font-size:11px;letter-spacing:3px;color:var(--cyan);font-weight:700}
+.binding-row{display:flex;justify-content:space-between;gap:14px;font-size:12px;color:var(--muted)}
+.binding-row span:last-child{color:var(--text);text-align:right}
+.pad-hint{margin-top:4px;font-size:11px;color:var(--muted);text-align:center;line-height:1.4}
+.pad-hint b{color:var(--cyan)}
+
 /* ---------- compact HUD / phone layouts ---------- */
 @media (max-width:900px){
   :root{--minimap-size:124px;--joy-size:136px;--btn-size:64px;--btn-gap:8px}
@@ -229,6 +245,10 @@ canvas#game{position:absolute;inset:0;width:100%;height:100%;display:block;touch
   #banner-title{font-size:clamp(20px,7vw,30px);letter-spacing:3px}
   #banner-sub{font-size:10px;letter-spacing:2px}
   #fps{top:calc(var(--safe-t) + 108px)}
+  #gamepad-hint{top:calc(var(--safe-t) + 8px);padding:7px 12px}
+  #gamepad-hint-title{font-size:11px;letter-spacing:1px}
+  #gamepad-hint-sub{font-size:9px}
+  .binding-row{font-size:11px}
   .menu-footer{display:none}
   .mbtn{min-height:48px;padding:12px 18px;font-size:16px}
   .panel{padding:18px 16px;max-height:calc(100% - 8px)}
