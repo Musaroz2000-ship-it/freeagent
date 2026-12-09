@@ -1,0 +1,17 @@
+import puppeteer from 'puppeteer-core';
+const [name, hour, px, pz, yaw] = process.argv.slice(2);
+const browser = await puppeteer.launch({executablePath:'/usr/bin/chromium',headless:'new',protocolTimeout:600000,args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page = await browser.newPage();
+await page.setViewport({width:1280,height:720});
+page.on('pageerror', e=>console.log('PAGEERROR', e.message));
+await page.goto('http://127.0.0.1:12000/', {waitUntil:'networkidle2'});
+await page.evaluate(()=>localStorage.setItem('neoncity_settings_v1', JSON.stringify({quality:'low',shadows:false,volume:0,sensitivity:100,invertY:false,showFps:true})));
+await page.reload({waitUntil:'networkidle2'});
+await page.waitForFunction(()=>window.__game && window.__game.city);
+await page.evaluate(()=>document.getElementById('btn-new').click());
+await new Promise(r=>setTimeout(r,500));
+await page.evaluate(([hour,px,pz,yaw])=>{const g=window.__game; while(g.dialogOpen) g.advanceDialog(); g.hour=hour; g.player.teleport(px,pz); g.camYaw=yaw; g.paused=true; for(let i=0;i<40;i++){g.update(1/60);g.render(1/60);} }, [Number(hour),Number(px),Number(pz),Number(yaw)]);
+await new Promise(r=>setTimeout(r,500));
+await page.screenshot({path:`tests/shot-${name}.png`});
+console.log('ok', name);
+await browser.close();

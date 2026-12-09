@@ -1,16 +1,16 @@
 import * as THREE from 'three';
 
 const SKY_KEYS = [
-  { h: 0, top: 0x04050e, hor: 0x0a1024, amb: 0x3a4e78, sun: 0x5a6f9e, sunI: 0.24, night: 1 },
-  { h: 4.5, top: 0x05060f, hor: 0x14102c, amb: 0x384a72, sun: 0x5a6f9e, sunI: 0.22, night: 0.9 },
-  { h: 6, top: 0x2a2350, hor: 0xff7a5c, amb: 0x4a3a55, sun: 0xffa070, sunI: 0.7, night: 0.45 },
+  { h: 0, top: 0x04050e, hor: 0x0a1024, amb: 0x40445e, sun: 0x6a7090, sunI: 0.26, night: 1 },
+  { h: 4.5, top: 0x05060f, hor: 0x14102c, amb: 0x3e4458, sun: 0x6a7090, sunI: 0.24, night: 0.9 },
+  { h: 6, top: 0x2a2350, hor: 0xf28a6c, amb: 0x4a3a55, sun: 0xffa070, sunI: 0.7, night: 0.45 },
   { h: 8, top: 0x3a7bd5, hor: 0xbcd8f0, amb: 0x8fa8c8, sun: 0xfff2d8, sunI: 1.5, night: 0 },
   { h: 12, top: 0x2f6fd0, hor: 0xa8c8ee, amb: 0x9db8d8, sun: 0xffffff, sunI: 1.9, night: 0 },
   { h: 16.5, top: 0x3b5a9a, hor: 0xf0b080, amb: 0x9a8a90, sun: 0xffd9a0, sunI: 1.4, night: 0 },
-  { h: 18.5, top: 0x2a1f55, hor: 0xff6a6a, amb: 0x5a3a5a, sun: 0xff8866, sunI: 0.65, night: 0.25 },
+  { h: 18.5, top: 0x2a1f55, hor: 0xf0786c, amb: 0x5a3a5a, sun: 0xff8866, sunI: 0.65, night: 0.25 },
   { h: 20, top: 0x120e2a, hor: 0x7a1a52, amb: 0x2c2244, sun: 0x775588, sunI: 0.2, night: 0.75 },
-  { h: 22, top: 0x06071a, hor: 0x14102c, amb: 0x3a4e78, sun: 0x5a6f9e, sunI: 0.24, night: 1 },
-  { h: 24, top: 0x04050e, hor: 0x0a1024, amb: 0x3a4e78, sun: 0x5a6f9e, sunI: 0.24, night: 1 },
+  { h: 22, top: 0x06071a, hor: 0x14102c, amb: 0x40445e, sun: 0x6a7090, sunI: 0.26, night: 1 },
+  { h: 24, top: 0x04050e, hor: 0x0a1024, amb: 0x40445e, sun: 0x6a7090, sunI: 0.26, night: 1 },
 ];
 
 function lerpColor(a, b, t) {
@@ -156,8 +156,12 @@ export class Environment {
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
 
-    // fog tint follows horizon
-    this.scene.fog.color.copy(st.hor).lerp(new THREE.Color(0xffffff), 0.15);
+    // Fog follows the horizon but is desaturated, otherwise a warm dusk sky
+    // tints the whole city red.
+    const fogTint = st.hor.clone();
+    const lum = 0.3 * fogTint.r + 0.59 * fogTint.g + 0.11 * fogTint.b;
+    fogTint.lerp(new THREE.Color(lum, lum, lum), 0.55).lerp(new THREE.Color(0xffffff), 0.12);
+    this.scene.fog.color.copy(fogTint);
     this.scene.renderer?.setClearColor?.(st.hor);
 
     // weather cycling
