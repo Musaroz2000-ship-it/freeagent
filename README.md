@@ -8,7 +8,29 @@ An original open-world crime action game that runs entirely in the browser. No d
 
 **Source:** https://github.com/Musaroz2000-ship-it/freeagent/tree/neon-city
 
-A neon-soaked city of six districts, drivable traffic, pedestrians with their own routines, a five-star police pursuit system, a three-mission story chapter, a taxi side job, shops, a safehouse, day/night, weather and full save support.
+A neon-soaked city of six districts, drivable traffic, pedestrians with their own routines, a five-star police pursuit system, two story chapters, taxi and courier side jobs, shops, a safehouse, day/night, weather and full save support.
+
+## Features at a glance
+
+| Area | What you get |
+| --- | --- |
+| World | 1.6 km² procedural city, six districts, landmarks, day/night cycle and dynamic weather |
+| Story | Two chapters (six missions) with dialogue, car chases, a stadium job, a docks heist and cash/XP rewards |
+| Driving | Seven vehicle classes with distinct handling, traffic, crash damage and a speedometer |
+| Police | Five-star wanted system, spawning cruisers, pursuit AI, busts and an escape timer |
+| Economy | Weapon, clothing, food, vehicle and property shops, plus repeatable taxi and courier jobs |
+| Progression | Cash, XP, levels, reputation and a safehouse you can buy or earn |
+| Saving | Autosave plus manual save, with continue from the main menu |
+| Platform | Desktop mouse/keyboard and touch controls, served as a static site |
+
+## Documentation
+
+- **[Player guide](docs/GUIDE.md)** — how to start, desktop and touch controls, the full story walkthrough, the taxi job, every shop, wanted levels, the safehouse, saving and tips.
+- **[Architecture](docs/ARCHITECTURE.md)** — module layout, game loop, coordinate/grid system, collision, entity and mission systems, save format, rendering/lighting, and recipes for adding a mission, vehicle type or shop.
+
+Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) · [night](docs/screenshot-night.jpg) · [driving](docs/screenshot-driving.jpg).
+
+![NEON CITY at dusk](docs/screenshot-dusk.jpg)
 
 ## Controls
 
@@ -95,6 +117,8 @@ node tests/gameplay.mjs
 - Traffic and pedestrian AI are lightweight; they avoid buildings but do not plan full routes around obstacles.
 - Audio is synthesised in code; there is no licensed music or voice acting.
 - Tested in Chromium; Safari/iOS WebGL performance may vary.
+- The touch layout covers movement, look, combat and interaction, but vehicle entry, weapon switching, the map, the inventory and medkits are keyboard-bound in this build.
+- Saving during the car-delivery stage restores the garage marker but not the mission car, so save before starting the delivery run.
 
 ## License
 
