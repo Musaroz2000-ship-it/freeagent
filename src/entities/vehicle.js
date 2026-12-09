@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CITY } from '../world/city.js';
 
 export const VEHICLE_TYPES = {
   sedan: { name: 'Sedan', maxSpeed: 33, accel: 9.5, handling: 0.95, length: 4.4, width: 1.9, height: 1.5, price: 1800 },
@@ -31,6 +32,10 @@ export class Vehicle {
     this.isTaxi = type === 'taxi';
     this.health = 100;
     this.ai = null;
+    this.lane = 0;
+    this.laneOffset = 0;
+    this.blockedTime = 0;
+    this.honkCooldown = 0;
     this.group = new THREE.Group();
     this.group.name = `vehicle-${type}`;
     this.group.userData.vehicle = this;
@@ -217,7 +222,7 @@ export class Vehicle {
     this.headMat.emissiveIntensity = game?.nightFactor > 0.4 ? 1.6 : 0.5;
   }
 
-  updateAI(dt, target, city, game, pathfind = false) {
+  updateAI(dt, target, city, game, pathfind = false, opts = null) {
     // road-graph navigation toward target
     if (!this.ai) this.ai = { node: city.nearestNode(this.pos.x, this.pos.z), next: null, stuck: 0 };
     const ai = this.ai;
@@ -234,7 +239,7 @@ export class Vehicle {
       const playerDist = Math.hypot(target.x - this.pos.x, target.z - this.pos.z);
       const nodeDist = Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z);
       if (playerDist < 45 || (!ai.path.length && nodeDist < 20)) ai.next = target;
-    } else if (!ai.next || Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z) < 14) {
+    } else if (!opts && (!ai.next || Math.hypot(ai.next.x - this.pos.x, ai.next.z - this.pos.z) < 14)) {
       ai.node = city.nearestNode(this.pos.x, this.pos.z);
       const nodes = city.roadGraph.nodes;
       let best = null, bestD = Infinity;
@@ -245,20 +250,75 @@ export class Vehicle {
       }
       ai.next = best || ai.node;
     }
-    const dx = ai.next.x - this.pos.x, dz = ai.next.z - this.pos.z;
+    if (!ai.next) return;
+
+    // Lane target: shift the node target sideways, half a lane to the right.
+    let dirX = ai.next.x - this.pos.x;
+    let dirZ = ai.next.z - this.pos.z;
+    const distNode = Math.hypot(dirX, dirZ) || 1;
+    dirX /= distNode;
+    dirZ /= distNode;
+    let tx = ai.next.x;
+    let tz = ai.next.z;
+    if (opts?.laneOffset) {
+      tx += dirZ * opts.laneOffset;
+      tz += -dirX * opts.laneOffset;
+    }
+
+    const dx = tx - this.pos.x, dz = tz - this.pos.z;
     const desired = Math.atan2(dx, dz);
     let diff = desired - this.yaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     const dist = Math.hypot(dx, dz);
     const steer = Math.max(-1, Math.min(1, diff * 2.2));
-    const arrived = Math.hypot(target.x - this.pos.x, target.z - this.pos.z) < 7;
-    const throttle = arrived ? 0 : dist > 30 ? (Math.abs(diff) > 1.2 ? 0.45 : 1) : 0.35;
-    this.update(dt, { throttle, steer, brake: arrived ? 1 : 0 }, game);
+    const arrived = !opts && Math.hypot(target.x - this.pos.x, target.z - this.pos.z) < 7;
+    let throttle = arrived ? 0 : dist > 30 ? (Math.abs(diff) > 1.2 ? 0.45 : 1) : 0.35;
+    let brake = arrived ? 1 : 0;
 
-    // stuck recovery
-    if (Math.abs(this.speed) < 1.5) ai.stuck += dt; else ai.stuck = 0;
-    if (ai.stuck > 2.5) {
+    if (opts) {
+      const stopDist = opts.stopDistance ?? (CITY.roadHalf + 2 + this.spec.length / 2);
+      const toStop = distNode - stopDist;
+
+      // Brake for red/amber; once past the line, clear the junction.
+      if (opts.signal && opts.signal !== 'green' && toStop > -1.5 && toStop < 26) {
+        const decel = 16;
+        const safeSpeed = Math.sqrt(2 * decel * Math.max(0, toStop));
+        if (this.speed > safeSpeed + 0.4) {
+          throttle = 0;
+          brake = Math.max(brake, Math.min(1, 0.4 + (this.speed - safeSpeed) / Math.max(3, this.speed)));
+        }
+        if (toStop <= 0.6) {
+          throttle = 0;
+          brake = 1;
+          if (Math.abs(this.speed) < 0.5) this.speed = 0;
+        }
+      }
+
+      // Cheap car-following: keep a gap to the vehicle ahead in this lane.
+      if (opts.obstacle) {
+        const o = opts.obstacle;
+        if (o.gap < 3.5) { throttle = 0; brake = 1; }
+        else if (o.gap < 14 && this.speed > o.speed + 0.5) {
+          throttle = 0;
+          brake = Math.max(brake, Math.min(1, (14 - o.gap) / 12));
+        }
+      }
+
+      // Simple intersection yield: the car farther from the node waits.
+      if (opts.yieldTo && toStop > -1 && toStop < 22) {
+        throttle = 0;
+        brake = Math.max(brake, toStop < 2 ? 1 : 0.65);
+      }
+    }
+
+    this.update(dt, { throttle, steer, brake }, game);
+
+    // Stuck recovery. A car waiting at a red light is not stuck.
+    if (opts?.signalHold) ai.stuck = 0;
+    else if (Math.abs(this.speed) < 1.5) ai.stuck += dt; else ai.stuck = 0;
+    const stuckLimit = opts ? 7 : 2.5;
+    if (ai.stuck > stuckLimit) {
       this.pos.x += (Math.random() - 0.5) * 6;
       this.pos.z += (Math.random() - 0.5) * 6;
       this.yaw += Math.PI * (Math.random() - 0.5);

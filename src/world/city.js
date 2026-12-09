@@ -981,20 +981,6 @@ export class City {
     palms.instanceMatrix.needsUpdate = true; palmCrowns.instanceMatrix.needsUpdate = true;
     this.group.add(palms, palmCrowns);
 
-    // traffic lights at downtown intersections
-    const tlGeo = new THREE.BoxGeometry(0.5, 5.5, 0.5);
-    const tlMat = new THREE.MeshStandardMaterial({ color: 0x1d222c });
-    const tlLight = new THREE.MeshStandardMaterial({ color: 0x33ff77, emissive: 0x33ff77, emissiveIntensity: 0.8 });
-    this._nightMats.push(tlLight);
-    for (let i = 1; i < CITY.gridN; i += 2) {
-      for (let j = 1; j < CITY.gridN; j += 2) {
-        const x = -CITY.half + i * CITY.block + CITY.roadHalf + 1.5;
-        const z = -CITY.half + j * CITY.block + CITY.roadHalf + 1.5;
-        const pole = new THREE.Mesh(tlGeo, tlMat); pole.position.set(x, 2.75, z); this.group.add(pole);
-        const light = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 8), tlLight);
-        light.position.set(x, 5.2, z); this.group.add(light);
-      }
-    }
   }
 
   // ---------- plaza paving decals ----------

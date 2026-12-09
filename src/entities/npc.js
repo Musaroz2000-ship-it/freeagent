@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Vehicle, VEHICLE_TYPES } from './vehicle.js';
 import { isOnRoad, CITY } from '../world/city.js';
+import { TrafficSystem } from '../systems/traffic.js';
 
 const SKIN_TONES = [0xc98f6a, 0x8d5a3b, 0xe0b090, 0x6b4327, 0xf0c8a8];
 const SHIRT_COLORS = [0x2e5a8b, 0x8b2e3a, 0x2e8b5a, 0x8b7a2e, 0x5a2e8b, 0xcfcfd8, 0x2a2f3a, 0xd86a2a];
@@ -141,6 +142,7 @@ export class NPCManager {
     this.peds = [];
     this.traffic = [];
     this.police = [];
+    this.trafficSystem = new TrafficSystem(scene, city);
     this.maxPeds = 34;
     this.maxTraffic = 14;
     this.pedSpawnTimer = 0;
@@ -169,13 +171,53 @@ export class NPCManager {
     }
   }
 
+  _placeTraffic(v, player) {
+    const nodes = this.city.roadGraph.nodes;
+    for (let t = 0; t < 8; t++) {
+      const node = this.city.randomRoadNode(80, player.pos, 280);
+      if (!node.neighbors.length) continue;
+      const next = nodes[node.neighbors[(Math.random() * node.neighbors.length) | 0]];
+      const dx = next.x - node.x;
+      const dz = next.z - node.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const dirX = dx / len;
+      const dirZ = dz / len;
+      const lane = Math.random() < 0.35 ? 1 : 0;
+      const off = this.trafficSystem.laneOffset(lane);
+      const along = 20 + Math.random() * Math.max(20, len - 40);
+      const x = node.x + dirX * along + dirZ * off;
+      const z = node.z + dirZ * along - dirX * off;
+      let clear = true;
+      for (const o of this.traffic) {
+        if (o === v) continue;
+        if (Math.hypot(o.pos.x - x, o.pos.z - z) < 12) { clear = false; break; }
+      }
+      if (!clear) continue;
+      v.place(x, z, Math.atan2(dirX, dirZ));
+      v.isTraffic = true;
+      v.lane = lane;
+      v.laneOffset = off;
+      v.blockedTime = 0;
+      v.honkCooldown = 0;
+      v.ai = { node, next, prevId: node.id, lane, laneOffset: off, laneTimer: 7 + Math.random() * 10, stuck: 0 };
+      return;
+    }
+    const node = this.city.randomRoadNode(80, player.pos, 280);
+    const next = node.neighbors.length ? nodes[node.neighbors[0]] : null;
+    const dirX = next ? (next.x - node.x) / 150 : 1;
+    const dirZ = next ? (next.z - node.z) / 150 : 0;
+    const off = this.trafficSystem.laneOffset(0);
+    v.place(node.x + dirX * 30 + dirZ * off, node.z + dirZ * 30 - dirX * off, Math.atan2(dirX, dirZ));
+    v.isTraffic = true;
+    v.lane = 0;
+    v.laneOffset = off;
+    v.ai = { node, next, prevId: node.id, lane: 0, laneOffset: off, laneTimer: 7, stuck: 0 };
+  }
+
   _spawnTrafficNear(player) {
-    const node = this.city.randomRoadNode(80, player.pos, 260);
     const type = Math.random() < 0.12 ? 'taxi' : Math.random() < 0.08 ? 'van' : Math.random() < 0.15 ? 'sports' : 'sedan';
     const v = new Vehicle(this.scene, this.city, type);
-    const yaw = Math.random() * Math.PI * 2;
-    v.place(node.x + (Math.random() - 0.5) * 10, node.z + (Math.random() - 0.5) * 10, yaw);
-    v.isTraffic = true;
+    this._placeTraffic(v, player);
     this.traffic.push(v);
   }
 
@@ -221,15 +263,9 @@ export class NPCManager {
       }
     }
 
+    this.trafficSystem.update(dt, this.traffic, player, game, this.police);
     for (const v of this.traffic) {
-      if (!v.ai) v.ai = { node: this.city.nearestNode(v.pos.x, v.pos.z), next: null, stuck: 0 };
-      const target = v.ai.next || this.city.randomRoadNode(0, v.pos, 400);
-      v.updateAI(dt, target, this.city, game);
-      if (Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z) > 420) {
-        const node = this.city.randomRoadNode(120, player.pos, 280);
-        v.place(node.x, node.z, Math.random() * Math.PI * 2);
-        v.ai = null;
-      }
+      if (Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z) > 420) this._placeTraffic(v, player);
     }
 
     // police pursuit
