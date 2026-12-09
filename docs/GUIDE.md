@@ -35,6 +35,7 @@ The first objective is a short walk: Rex is waiting at the Neon Spire plaza, a f
 | Enter / exit vehicle | `F` |
 | Brake while driving | `Space` |
 | Weapons | `1` fists · `2` pistol · `3` SMG |
+| Radio station | `R` |
 | City map | `M` |
 | Inventory | `I` |
 | Use medkit | `H` |
@@ -57,6 +58,7 @@ The game detects coarse pointers and shows a touch layout automatically.
 | Enter / exit vehicle | `E` button near or inside a car |
 | Cycle weapon | `FST / PST / SMG` button |
 | Use medkit | `+` button |
+| Radio station | pause menu `RADIO` button |
 | Map, inventory | pause menu (`☰`) |
 | Pause | `☰` button |
 
@@ -229,7 +231,8 @@ Open **SETTINGS** from the main menu or pause screen:
 
 - **Graphics quality** — `High` (pixel ratio up to 2, shadows), `Medium` (1.25, shadows), `Low` (0.85, no shadows, denser fog).
 - **Shadows** — turn off for integrated GPUs.
-- **Master volume** — music, engine, rain, sirens and effects are synthesised with WebAudio.
+- **Master volume** — overall level for everything synthesised with WebAudio.
+- **Music volume** and **SFX volume** — independent levels for the radio and for engine, rain, sirens, footsteps and effects.
 - **Mouse sensitivity** and **invert Y**.
 - **Show FPS** — adds a frame counter.
 

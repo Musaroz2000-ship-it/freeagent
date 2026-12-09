@@ -62,7 +62,7 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 2600);
     this.camera.position.set(0, 8, 20);
 
-    this.audio = new AudioSystem(this.store.settings.volume / 100);
+    this.audio = new AudioSystem(this.store.settings);
     this.input = new Input(this.canvas);
     this.input.onPause = () => {
       if (!this.inGame || this.dialogOpen) return;
@@ -140,6 +140,7 @@ export class Game {
         }
       }
       if (!this.inGame) return;
+      if (e.code === 'KeyR' && this.inGame) { this.cycleStation(); return; }
       // pause() opens the pause screen, so the overlay must be shown after it
       if (e.code === 'KeyM' && !this.paused) { this.pause(); this.menus.openMap(); }
       if (e.code === 'KeyI' && !this.paused) { this.pause(); this.menus.openInventory(); }
@@ -208,6 +209,8 @@ export class Game {
     this.hud.banner('NEON CITY', isNew ? 'Welcome to the city of neon and bad decisions' : 'Welcome back');
     this.audio.init();
     this.audio.resume();
+    this.audio.startMusic();
+    this.audio.startAmbience();
     this.clock.getDelta();
     this.running = true;
     this._loop();
@@ -241,6 +244,9 @@ export class Game {
     this.input.releaseLock();
     this.input.resetTouch();
     this.audio.stopMusic();
+    this.audio.stopAmbience();
+    this.audio.setTyreScreech(0);
+    this.audio.setDialogueDucking(false);
     this.menus.openMainMenu();
     this._renderIdle();
   }
@@ -294,6 +300,9 @@ export class Game {
         this.camYaw += d * Math.min(1, dt * 3);
       }
       this.audio.updateEngine(true, Math.min(1, Math.abs(v.speed) / v.spec.maxSpeed));
+      const hardBrake = (brake > 0 || throttle < 0) && Math.abs(v.speed) > 8;
+      const hardCorner = Math.abs(steer) > 0.75 && Math.abs(v.speed) > 14;
+      this.audio.setTyreScreech(hardBrake ? Math.min(1, Math.abs(v.speed) / 30) : hardCorner ? 0.45 : 0);
       this.hud.setSpeed(Math.abs(v.speed) * 3.6, v.speed < -0.5 ? 'R' : 'D');
       this.hud.setAiming(false);
       this.hud.setPrompt(this.input.isTouch ? 'Exit vehicle' : '<kbd>F</kbd> Exit vehicle');
@@ -303,6 +312,7 @@ export class Game {
     } else {
       this.player.update(dt, this.input, this.camYaw, this);
       this.audio.updateEngine(false, 0);
+      this.audio.setTyreScreech(0);
       this.hud.setSpeed(null);
       this.hud.setAiming(this.player.aiming && (this.player.weapon === 'pistol' || this.player.weapon === 'smg'));
       this._interactions();
@@ -562,6 +572,16 @@ export class Game {
     this.selectWeapon(next);
   }
 
+  cycleStation() {
+    const station = this.audio?.nextStation?.();
+    if (!station) return;
+    this.store.settings.radioStation = station.id;
+    this.store.saveSettings();
+    this.hud?.toast(`Radio: ${station.name}`, 'good');
+    this.menus?.syncRadioLabel?.();
+    return station;
+  }
+
   // ---------- wanted / police ----------
   addWanted(n) { this.setWanted(Math.min(5, (this.state.wanted || 0) + n)); }
 
@@ -799,6 +819,7 @@ export class Game {
     this.dialogDone = onDone;
     this.dialogOpen = true;
     this.hud.showDialog(speaker, this.dialogQueue.shift());
+    this.audio?.setDialogueDucking(true);
     this.input.releaseLock();
     this.input.resetTouch();
   }
@@ -811,6 +832,7 @@ export class Game {
     } else {
       this.hud.hideDialog();
       this.dialogOpen = false;
+      this.audio?.setDialogueDucking(false);
       const cb = this.dialogDone;
       this.dialogDone = null;
       this.clock.getDelta();
@@ -835,7 +857,7 @@ export class Game {
 
   applySettings() {
     const s = this.store.settings;
-    this.audio?.setVolume(s.volume / 100);
+    this.audio?.setVolumes({ master: s.volume / 100, music: s.musicVolume / 100, sfx: s.sfxVolume / 100 });
     if (this.input) {
       this.input.sensitivity = s.sensitivity / 100;
       this.input.invertY = s.invertY;

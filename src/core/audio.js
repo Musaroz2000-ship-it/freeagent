@@ -1,17 +1,98 @@
+const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+
+// -6 dB keeps dialogue readable over the soundtrack without killing the groove.
+const DUCK_GAIN = Math.pow(10, -6 / 20);
+
+// Each station is a 4-bar loop. Masks are 16 characters (one bar of 16th
+// notes); "." is a rest and digits select a chord tone for the arpeggiator.
+export const STATIONS = [
+  {
+    id: 'synthwave',
+    name: 'Synthwave FM',
+    short: 'SYNTHWAVE',
+    bpm: 96,
+    chords: [
+      [220, 261.63, 329.63],   // Am
+      [174.61, 220, 261.63],   // F
+      [196, 261.63, 329.63],   // C
+      [196, 246.94, 293.66],   // G
+    ],
+    bassRoots: [55, 43.65, 65.41, 49],
+    pad: { type: 'sawtooth', gain: 0.045, dur: 1.9, filter: { freq: 1200, q: 0.7 }, detunes: [-6, 6] },
+    bass: { type: 'sawtooth', gain: 0.16, oct: 0.5, dur: 0.22, filter: { freq: 420, q: 6 }, mask: 'x.x.x.x.x.x.x.x.' },
+    arp: { type: 'square', gain: 0.035, dur: 0.09, oct: 2, filter: { freq: 2600 }, mask: '.1.2.0.1.2.1.0..' },
+    kick: { gain: 0.35, mask: 'x.......x.......' },
+    snare: { gain: 0.16, mask: '....x.......x...', freq: 3200, freqEnd: 900 },
+    hat: { gain: 0.05, mask: '.x.x.x.x.x.x.x.x' },
+  },
+  {
+    id: 'dark-techno',
+    name: 'Dark Techno 131',
+    short: 'DARK TECHNO',
+    bpm: 131,
+    chords: [
+      [146.83, 174.61, 220],    // Dm
+      [116.54, 146.83, 174.61], // Bb
+      [98, 116.54, 146.83],     // Gm
+      [110, 138.59, 164.81],    // A
+    ],
+    bassRoots: [36.71, 29.14, 24.5, 27.5],
+    // Short, dark pad stab; no arpeggio, the rolling bass carries the hook.
+    pad: { type: 'sawtooth', gain: 0.03, dur: 0.45, filter: { freq: 700, q: 1.4 }, detunes: [-9, 9] },
+    bass: { type: 'sawtooth', gain: 0.13, oct: 1, dur: 0.11, filter: { freq: 520, q: 9 }, mask: 'xxxxxxxxxxxxxxxx', altOct: true },
+    stab: { type: 'square', gain: 0.05, dur: 0.12, filter: { freq: 1400, q: 4 }, mask: '..x...x...x...x.' },
+    kick: { gain: 0.4, mask: 'x...x...x...x...' },
+    snare: { gain: 0.12, mask: '....x.......x...', freq: 4800, freqEnd: 1400, type: 'bandpass' },
+    hat: { gain: 0.08, mask: '..x...x...x...x.' },
+  },
+  {
+    id: 'chillwave',
+    name: 'Chillwave Sunset',
+    short: 'CHILLWAVE',
+    bpm: 78,
+    chords: [
+      [130.81, 164.81, 196, 246.94], // Cmaj7
+      [110, 130.81, 164.81, 196],    // Am7
+      [87.31, 110, 130.81, 164.81],  // Fmaj7
+      [98, 123.47, 146.83, 196],     // G7
+    ],
+    bassRoots: [65.41, 55, 43.65, 49],
+    pad: { type: 'triangle', gain: 0.05, dur: 2.6, filter: { freq: 900, q: 0.5 } },
+    bass: { type: 'sine', gain: 0.16, oct: 0.5, dur: 0.9, filter: { freq: 300, q: 1 }, mask: 'x.......x.......' },
+    arp: { type: 'triangle', gain: 0.028, dur: 0.5, oct: 2, filter: { freq: 2200 }, mask: '....2.......1...' },
+    kick: { gain: 0.18, mask: 'x.........x.....' },
+    snare: { gain: 0.05, mask: '............x...', freq: 2200, freqEnd: 700, type: 'bandpass' },
+    hat: { gain: 0.02, mask: '......x.......x.' },
+  },
+];
+
 export class AudioSystem {
-  constructor(volume = 0.7) {
-    this.volume = volume;
+  constructor(options = {}) {
+    const opts = typeof options === 'number' ? { volume: options * 100 } : (options || {});
+    this.volume = clamp01((opts.volume ?? 70) / 100);
+    this.musicVolume = clamp01((opts.musicVolume ?? 70) / 100);
+    this.sfxVolume = clamp01((opts.sfxVolume ?? 85) / 100);
+    const stationIndex = STATIONS.findIndex((s) => s.id === opts.radioStation);
+    this.stationIndex = stationIndex >= 0 ? stationIndex : 0;
+
     this.ctx = null;
     this.ready = false;
     this.musicOn = true;
     this._musicTimer = null;
     this._step = 0;
     this._nextNoteTime = 0;
-    this._bpm = 92;
+
+    this.musicDuckTarget = 1;
+    this.dialogueDucked = false;
+    this.jingleDucked = false;
+    this._jingleTimer = null;
+
     this._engine = null;
     this._rain = null;
     this._siren = null;
-    this._sirenLevel = 0;
+    this._tyre = null;
+    this._ambience = null;
+    this._ambienceWanted = false;
   }
 
   init() {
@@ -26,23 +107,86 @@ export class AudioSystem {
     this.comp.threshold.value = -18;
     this.comp.ratio.value = 6;
     this.musicBus = ctx.createGain();
-    this.musicBus.gain.value = 0.5;
+    this.musicBus.gain.value = this.musicVolume;
     this.sfxBus = ctx.createGain();
-    this.sfxBus.gain.value = 0.85;
-    this.musicBus.connect(this.comp);
+    this.sfxBus.gain.value = this.sfxVolume;
+    this.duckGain = ctx.createGain();
+    this.duckGain.gain.value = this.musicDuckTarget;
+    this.musicBus.connect(this.duckGain);
+    this.duckGain.connect(this.comp);
     this.sfxBus.connect(this.comp);
     this.comp.connect(this.master);
     this.master.connect(ctx.destination);
     this.noiseBuf = this._makeNoise(2);
     this.ready = true;
+    this._buildAmbience();
+    if (this._ambienceWanted) this.startAmbience();
     this.startMusic();
   }
 
   resume() { if (this.ctx?.state === 'suspended') this.ctx.resume(); }
 
-  setVolume(v) {
-    this.volume = Math.max(0, Math.min(1, v));
+  // ---- mixing ----
+  setVolumes({ master, music, sfx } = {}) {
+    if (typeof master === 'number') this.volume = clamp01(master);
+    if (typeof music === 'number') this.musicVolume = clamp01(music);
+    if (typeof sfx === 'number') this.sfxVolume = clamp01(sfx);
     if (this.master) this.master.gain.value = this.volume;
+    if (this.musicBus) this.musicBus.gain.value = this.musicVolume;
+    if (this.sfxBus) this.sfxBus.gain.value = this.sfxVolume;
+  }
+
+  setVolume(v) { this.setVolumes({ master: v }); }
+
+  setDialogueDucking(on) {
+    this.dialogueDucked = !!on;
+    this._refreshDucking();
+  }
+
+  duckMusic(on = true) { this.setDialogueDucking(on); }
+
+  _duckForJingle(seconds = 2.6) {
+    this.jingleDucked = true;
+    clearTimeout(this._jingleTimer);
+    this._jingleTimer = setTimeout(() => {
+      this.jingleDucked = false;
+      this._refreshDucking();
+    }, seconds * 1000);
+    this._refreshDucking();
+  }
+
+  _refreshDucking() {
+    this.musicDuckTarget = (this.dialogueDucked || this.jingleDucked) ? DUCK_GAIN : 1;
+    if (!this.duckGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.duckGain.gain.cancelScheduledValues(now);
+    this.duckGain.gain.setTargetAtTime(this.musicDuckTarget, now, 0.25);
+  }
+
+  getGraphInfo() {
+    if (!this.ready) return { ready: false, stations: STATIONS.map((s) => s.id) };
+    return {
+      ready: true,
+      state: this.ctx.state,
+      sampleRate: this.ctx.sampleRate,
+      nodes: {
+        master: !!this.master,
+        compressor: !!this.comp,
+        musicBus: !!this.musicBus,
+        sfxBus: !!this.sfxBus,
+        duck: !!this.duckGain,
+        ambience: !!this._ambience,
+      },
+      gains: {
+        master: this.master.gain.value,
+        music: this.musicBus.gain.value,
+        sfx: this.sfxBus.gain.value,
+        duck: this.duckGain.gain.value,
+      },
+      stations: STATIONS.map((s) => ({ id: s.id, name: s.name, bpm: s.bpm })),
+      current: this.station.id,
+      duckTarget: this.musicDuckTarget,
+    };
   }
 
   _makeNoise(seconds) {
@@ -63,6 +207,7 @@ export class AudioSystem {
     if (!this.ready) return;
     const ctx = this.ctx;
     const t0 = ctx.currentTime + t;
+    if (!Number.isFinite(freq) || !Number.isFinite(t0)) return;
     const osc = ctx.createOscillator();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t0);
@@ -82,15 +227,16 @@ export class AudioSystem {
     osc.start(t0); osc.stop(t0 + dur + 0.05);
   }
 
-  _noise({ dur = 0.2, gain = 0.2, freq = 1200, freqEnd = null, type = 'lowpass', t = 0, bus = null }) {
+  _noise({ dur = 0.2, gain = 0.2, freq = 1200, freqEnd = null, type = 'lowpass', t = 0, bus = null, q = 0.8 }) {
     if (!this.ready) return;
     const ctx = this.ctx;
     const t0 = ctx.currentTime + t;
+    if (!Number.isFinite(freq) || !Number.isFinite(t0)) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
     src.loop = true;
     const f = ctx.createBiquadFilter();
-    f.type = type; f.frequency.setValueAtTime(freq, t0);
+    f.type = type; f.frequency.setValueAtTime(freq, t0); f.Q.value = q;
     if (freqEnd) f.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + dur);
     const g = ctx.createGain();
     this._env(g, t0, 0.005, dur, gain);
@@ -114,7 +260,7 @@ export class AudioSystem {
         this._tone({ type: 'sine', freq: 110, freqEnd: 50, dur: 0.12, gain: 0.25 });
         break;
       case 'footstep':
-        this._noise({ dur: 0.05, gain: 0.06, freq: 900, freqEnd: 300 });
+        this.footstep();
         break;
       case 'cash':
         this._tone({ type: 'triangle', freq: 880, dur: 0.1, gain: 0.18 });
@@ -125,6 +271,9 @@ export class AudioSystem {
         break;
       case 'ui':
         this._tone({ type: 'square', freq: 660, dur: 0.05, gain: 0.08 });
+        break;
+      case 'uiHover':
+        this._tone({ type: 'sine', freq: 1480, dur: 0.025, gain: 0.022 });
         break;
       case 'hurt':
         this._tone({ type: 'sawtooth', freq: 220, freqEnd: 90, dur: 0.25, gain: 0.2 });
@@ -142,12 +291,21 @@ export class AudioSystem {
         break;
       case 'mission':
         [392, 523, 659].forEach((f, i) => this._tone({ type: 'sawtooth', freq: f, dur: 0.4, gain: 0.1, t: i * 0.15, filter: { freq: 1800 } }));
+        this._duckForJingle(2.6);
         break;
       case 'wasted':
         this._tone({ type: 'sawtooth', freq: 220, freqEnd: 55, dur: 1.4, gain: 0.25, filter: { freq: 900 } });
         break;
       default: break;
     }
+  }
+
+  footstep({ intensity = 1, sprint = false } = {}) {
+    if (!this.ready) return;
+    const k = clamp01(intensity);
+    const scuff = (sprint ? 1120 : 860) * (0.92 + Math.random() * 0.16);
+    this._noise({ dur: 0.045, gain: 0.04 + k * 0.04, freq: scuff, freqEnd: 260 });
+    this._tone({ type: 'sine', freq: 96, freqEnd: 52, dur: 0.07, gain: 0.03 + k * 0.035 });
   }
 
   // ---- ambient loops ----
@@ -170,6 +328,24 @@ export class AudioSystem {
     this._engine.osc.frequency.setTargetAtTime(60 + speedRatio * 210, t, 0.1);
     this._engine.osc2.frequency.setTargetAtTime(30 + speedRatio * 95, t, 0.1);
     this._engine.f.frequency.setTargetAtTime(350 + speedRatio * 2200, t, 0.1);
+  }
+
+  setTyreScreech(level = 0) {
+    const k = clamp01(level);
+    this._tyreLevel = k;
+    if (!this.ready) return;
+    if (!this._tyre) {
+      if (k <= 0) return;
+      const ctx = this.ctx;
+      const src = ctx.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2100; f.Q.value = 4.5;
+      const g = ctx.createGain(); g.gain.value = 0.0001;
+      src.connect(f); f.connect(g); g.connect(this.sfxBus); src.start();
+      this._tyre = { g, f };
+    }
+    const t = this.ctx.currentTime;
+    this._tyre.g.gain.setTargetAtTime(k > 0 ? 0.03 + k * 0.11 : 0.0001, t, 0.05);
+    this._tyre.f.frequency.setTargetAtTime(1700 + k * 1300, t, 0.08);
   }
 
   setRain(intensity) {
@@ -203,6 +379,97 @@ export class AudioSystem {
     this._siren.g.gain.setTargetAtTime(level > 0 ? 0.02 + level * 0.012 : 0.0001, this.ctx.currentTime, 0.3);
   }
 
+  // ---- city ambience bed ----
+  _buildAmbience() {
+    if (!this.ready || this._ambience) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 150; lp.Q.value = 0.7;
+    const g = ctx.createGain(); g.gain.value = 0.0001;
+    const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.07;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.01;
+    lfo.connect(lfoGain); lfoGain.connect(g.gain);
+    src.connect(lp); lp.connect(g); g.connect(this.sfxBus);
+    src.start(); lfo.start();
+    this._ambience = { g, src, lfo, level: 0 };
+    this._ambience.timer = setInterval(() => this._distantSiren(), 11000);
+  }
+
+  startAmbience() {
+    this._ambienceWanted = true;
+    if (!this.ready) return;
+    this._buildAmbience();
+    if (!this._ambience) return;
+    this._ambience.level = 1;
+    this._ambience.g.gain.setTargetAtTime(0.05, this.ctx.currentTime, 0.9);
+    if (!this._ambience.timer) this._ambience.timer = setInterval(() => this._distantSiren(), 11000);
+    if (!this._ambience.introTimer) {
+      this._ambience.introTimer = setTimeout(() => {
+        this._ambience.introTimer = null;
+        this._distantSiren();
+      }, 2200);
+    }
+  }
+
+  stopAmbience() {
+    this._ambienceWanted = false;
+    if (!this._ambience || !this.ready) return;
+    this._ambience.level = 0;
+    this._ambience.g.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.6);
+    clearInterval(this._ambience.timer);
+    clearTimeout(this._ambience.introTimer);
+    this._ambience.timer = null;
+    this._ambience.introTimer = null;
+  }
+
+  _distantSiren() {
+    if (!this.ready || !this._ambience || this._ambience.level <= 0) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.value = 620 + Math.random() * 180;
+    const lfo = ctx.createOscillator(); lfo.type = 'sine';
+    lfo.frequency.value = 0.55 + Math.random() * 0.3;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 90;
+    lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1100; f.Q.value = 0.6;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.022, now + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
+    let out = g;
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.random() * 1.8 - 0.9;
+      g.connect(pan); out = pan;
+    }
+    out.connect(this.sfxBus);
+    osc.connect(f); f.connect(g);
+    osc.start(now); lfo.start(now);
+    osc.stop(now + 3.4); lfo.stop(now + 3.4);
+  }
+
+  // ---- radio stations ----
+  get stations() { return STATIONS; }
+  get station() { return STATIONS[this.stationIndex] || STATIONS[0]; }
+  get stationName() { return this.station.name; }
+  get stationShort() { return this.station.short; }
+
+  setStation(value) {
+    let index = typeof value === 'number'
+      ? value
+      : STATIONS.findIndex((s) => s.id === value || s.short === String(value).toUpperCase() || s.name === value);
+    if (index < 0) index = 0;
+    index = ((index % STATIONS.length) + STATIONS.length) % STATIONS.length;
+    if (index === this.stationIndex) return this.station;
+    this.stationIndex = index;
+    this._step = 0;
+    this._nextNoteTime = this.ready ? this.ctx.currentTime + 0.06 : 0;
+    return this.station;
+  }
+
+  nextStation() { return this.setStation(this.stationIndex + 1); }
+
   // ---- music ----
   startMusic() {
     if (!this.ready || this._musicTimer) return;
@@ -217,8 +484,8 @@ export class AudioSystem {
 
   _schedule() {
     if (!this.ctx || this.ctx.state !== 'running') return;
-    const stepDur = 60 / this._bpm / 4; // 16th notes
-    while (this._nextNoteTime < this.ctx.currentTime + 0.2) {
+    const stepDur = 60 / this.station.bpm / 4; // 16th notes
+    while (this._nextNoteTime < this.ctx.currentTime + 0.22) {
       this._playStep(this._step, this._nextNoteTime - this.ctx.currentTime);
       this._nextNoteTime += stepDur;
       this._step = (this._step + 1) % 64;
@@ -226,38 +493,55 @@ export class AudioSystem {
   }
 
   _playStep(step, t) {
-    const bassNotes = [55, 55, 65.41, 65.41, 49, 49, 58.27, 58.27]; // A F C G roots
-    const chordSets = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 261.63, 329.63], [196, 246.94, 293.66]];
-    const bar = Math.floor(step / 16) % 4;
+    const station = this.station;
+    const bar = Math.floor(step / 16) % station.chords.length;
     const s16 = step % 16;
+    const chord = station.chords[bar];
+    const hit = (mask) => !!mask && /[x\d]/.test(mask[s16] || '');
 
-    // bass: eighth notes
-    if (s16 % 2 === 0) {
-      const f = bassNotes[(bar * 2) + ((s16 / 2) % 2)] / 2;
-      this._tone({ type: 'sawtooth', freq: f, dur: 0.22, gain: 0.16, bus: this.musicBus, t, filter: { freq: 420, q: 6 } });
-    }
-    // pad chord at bar start
-    if (s16 === 0) {
-      for (const f of chordSets[bar]) {
-        this._tone({ type: 'sawtooth', freq: f, dur: 1.9, gain: 0.045, bus: this.musicBus, t, detune: -6, filter: { freq: 1200, q: 0.7 } });
-        this._tone({ type: 'sawtooth', freq: f, dur: 1.9, gain: 0.04, bus: this.musicBus, t, detune: 6, filter: { freq: 1100, q: 0.7 } });
+    if (station.pad && s16 === 0) {
+      const detunes = station.pad.detunes || [0];
+      for (const freq of chord) {
+        for (const detune of detunes) {
+          this._tone({
+            type: station.pad.type, freq, dur: station.pad.dur,
+            gain: station.pad.gain / detunes.length, bus: this.musicBus, t, detune,
+            filter: station.pad.filter,
+          });
+        }
       }
     }
-    // arp
-    if (s16 % 2 === 1) {
-      const notes = chordSets[bar];
-      const f = notes[(s16 >> 1) % 3] * 2;
-      this._tone({ type: 'square', freq: f, dur: 0.09, gain: 0.035, bus: this.musicBus, t, filter: { freq: 2600 } });
+
+    if (station.bass && hit(station.bass.mask)) {
+      const bass = station.bass;
+      let freq = station.bassRoots[bar] * (bass.oct ?? 0.5);
+      if (bass.altOct && s16 % 2 === 1) freq *= 2;
+      this._tone({ type: bass.type, freq, dur: bass.dur, gain: bass.gain, bus: this.musicBus, t, filter: bass.filter });
     }
-    // drums
-    if (s16 === 0 || s16 === 8) {
-      this._tone({ type: 'sine', freq: 120, freqEnd: 42, dur: 0.24, gain: 0.35, bus: this.musicBus, t });
+
+    if (station.stab && hit(station.stab.mask)) {
+      const freq = chord[(bar + s16) % chord.length] * 2;
+      this._tone({ type: station.stab.type, freq, dur: station.stab.dur, gain: station.stab.gain, bus: this.musicBus, t, filter: station.stab.filter });
     }
-    if (s16 === 4 || s16 === 12) {
-      this._noise({ dur: 0.16, gain: 0.16, freq: 3200, freqEnd: 900, type: 'highpass', bus: this.musicBus, t });
+
+    if (station.arp && hit(station.arp.mask)) {
+      const arp = station.arp;
+      const idx = Number(arp.mask[s16]);
+      const freq = chord[idx % chord.length] * (arp.oct || 2);
+      this._tone({ type: arp.type, freq, dur: arp.dur, gain: arp.gain, bus: this.musicBus, t, filter: arp.filter });
     }
-    if (s16 % 2 === 0) {
-      this._noise({ dur: 0.03, gain: 0.05, freq: 7000, type: 'highpass', bus: this.musicBus, t });
+
+    if (station.kick && hit(station.kick.mask)) {
+      this._tone({ type: 'sine', freq: 120, freqEnd: 42, dur: 0.24, gain: station.kick.gain, bus: this.musicBus, t });
+    }
+    if (station.snare && hit(station.snare.mask)) {
+      this._noise({
+        dur: 0.14, gain: station.snare.gain, freq: station.snare.freq, freqEnd: station.snare.freqEnd,
+        type: station.snare.type || 'highpass', bus: this.musicBus, t,
+      });
+    }
+    if (station.hat && hit(station.hat.mask)) {
+      this._noise({ dur: 0.03, gain: station.hat.gain, freq: 7000, type: 'highpass', bus: this.musicBus, t });
     }
   }
 }

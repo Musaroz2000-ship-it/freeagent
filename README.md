@@ -44,6 +44,7 @@ Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) 
 | Interact (shops, taxi, missions) | `E` | `E` button |
 | Enter / exit vehicle | `F` | `E` button near / inside a car |
 | Weapons | `1` fists, `2` pistol, `3` SMG | `FST / PST / SMG` button cycles |
+| Radio station | `R` | pause menu `RADIO` button |
 | Map | `M` | pause menu |
 | Inventory | `I` | pause menu |
 | Use medkit | `H` | `+` button |
@@ -86,7 +87,7 @@ Screenshots: [day](docs/screenshot-day.jpg) · [dusk](docs/screenshot-dusk.jpg) 
 
 - Three.js (WebGL) rendered in a single-page app.
 - Vanilla ES modules — no build step, no bundler, no external services.
-- Procedural everything: city, vehicles, characters, textures, neon signs and audio (WebAudio synthwave soundtrack and sound effects).
+- Procedural everything: city, vehicles, characters, textures, neon signs and audio (three WebAudio radio stations, city ambience and sound effects).
 - Static hosting.
 
 ## Hosting

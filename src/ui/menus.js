@@ -47,6 +47,7 @@ export class Menus {
     click('btn-credits-back', () => this.show('screen-menu'));
 
     click('btn-resume', () => g.resume());
+    click('btn-radio', () => g.cycleStation());
     click('btn-save', () => { g.saveGame(); g.hud.toast('Game saved', 'good'); });
     click('btn-pause-settings', () => this.openSettings('pause'));
     click('btn-quit', () => g.quitToMenu());
@@ -62,10 +63,22 @@ export class Menus {
     click('btn-respawn', () => g.respawn());
     click('btn-gameover-menu', () => g.quitToMenu());
 
-    for (const el of document.querySelectorAll('#set-quality,#set-shadows,#set-volume,#set-sensitivity,#set-inverty,#set-fps')) {
+    for (const el of document.querySelectorAll('#set-quality,#set-shadows,#set-volume,#set-music,#set-sfx,#set-sensitivity,#set-inverty,#set-fps')) {
       el.addEventListener('change', () => this._applySettings());
       el.addEventListener('input', () => this._applySettings());
     }
+
+    // A very quiet tick as the pointer moves between menu controls.
+    this._hoverTarget = null;
+    document.addEventListener('mouseover', (e) => {
+      const el = e.target?.closest?.('button, .swatch, .shop-item');
+      if (!el || el === this._hoverTarget || !el.closest('.screen, #mobile-controls')) return;
+      this._hoverTarget = el;
+      g.audio?.sfx('uiHover');
+    });
+    document.addEventListener('mouseout', (e) => {
+      if (e.target === this._hoverTarget) this._hoverTarget = null;
+    });
   }
 
   _applySettings() {
@@ -73,9 +86,12 @@ export class Menus {
     s.quality = $('set-quality').value;
     s.shadows = $('set-shadows').checked;
     s.volume = Number($('set-volume').value);
+    s.musicVolume = Number($('set-music').value);
+    s.sfxVolume = Number($('set-sfx').value);
     s.sensitivity = Number($('set-sensitivity').value);
     s.invertY = $('set-inverty').checked;
     s.showFps = $('set-fps').checked;
+    s.radioStation = this.game.audio?.station?.id || s.radioStation;
     this.game.store.saveSettings();
     this.game.applySettings();
   }
@@ -85,9 +101,19 @@ export class Menus {
     $('set-quality').value = s.quality;
     $('set-shadows').checked = s.shadows;
     $('set-volume').value = s.volume;
+    $('set-music').value = s.musicVolume;
+    $('set-sfx').value = s.sfxVolume;
     $('set-sensitivity').value = s.sensitivity;
     $('set-inverty').checked = s.invertY;
     $('set-fps').checked = s.showFps;
+  }
+
+  syncRadioLabel() {
+    const el = $('btn-radio');
+    if (!el) return;
+    const label = this.game.audio?.stationShort || 'SYNTHWAVE';
+    el.textContent = `RADIO · ${label}`;
+    el.setAttribute('aria-label', `Radio station ${label}. Activate to change station.`);
   }
 
   show(id) {
@@ -116,6 +142,7 @@ export class Menus {
   }
 
   openPause() {
+    this.syncRadioLabel();
     this.show('screen-pause');
   }
 

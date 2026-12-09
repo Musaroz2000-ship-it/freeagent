@@ -137,7 +137,7 @@ export class Player {
     if (input.jumpPressed() && this.onGround) {
       this.vel.y = 6.4;
       this.onGround = false;
-      game.audio?.sfx('footstep');
+      game.audio?.footstep({ intensity: 0.5 });
     }
     this.vel.y -= 19 * dt;
 
@@ -172,11 +172,11 @@ export class Player {
     this._animate(moving, dt, this.onGround);
     this.syncMesh();
 
-    // footsteps
+    // footsteps: one scuff per half stride, louder when sprinting
     this.phase += moving * dt * 2.2;
     if (moving > 1 && this.phase - this.lastStep > 2.6) {
       this.lastStep = this.phase;
-      game.audio?.sfx('footstep');
+      game.audio?.footstep({ intensity: Math.min(1, moving / 8), sprint: this.sprinting });
     }
   }
 

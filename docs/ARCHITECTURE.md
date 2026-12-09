@@ -279,7 +279,7 @@ Because there is one slot and no schema migration beyond the nested merges, addi
 
 ### Audio
 
-`src/core/audio.js` is entirely synthesised with WebAudio: a looping synthwave pattern, engine tone tied to speed, rain noise, siren, and one-shot effects (punch, gunshot, SMG, crash, pickup, cash, level-up, wasted, UI). There are no audio files.
+`src/core/audio.js` is entirely synthesised with WebAudio. Three radio stations (Synthwave FM, Dark Techno 131 and Chillwave Sunset) share a 16-step scheduler but differ in tempo, chord progression and instrument mix; `R` or the pause-menu radio button cycles them. Engine tone, tyre screech, rain noise, police proximity siren, a city ambience bed (low traffic rumble plus distant sirens), footsteps tied to the walk cycle and one-shot effects (punch, gunshot, SMG, crash, pickup, cash, level-up, wasted, UI, UI hover) all run through master, music and SFX buses. Dialogue and mission-complete jingles duck the music by 6 dB with a smooth ramp. There are no audio files.
 
 ## UI layer
 
@@ -381,14 +381,15 @@ python3 -m http.server 12000 &
 node tests/gameplay.mjs
 ```
 
-Three suites run against `http://127.0.0.1:12000`:
+Four suites run against `http://127.0.0.1:12000`:
 
 | Suite | Checks | Covers |
 | --- | --- | --- |
 | `tests/gameplay.mjs` | 35 | boot, movement, jump, vehicles, speedometer, shooting, wanted levels, police spawning, shops, both story chapters, taxi and courier jobs, save/continue, mobile layout |
 | `tests/deep.mjs` | 32 | police chase and BUSTED, respawn, vehicle destruction, menu/map/inventory/settings flows, shop purchases, weather states, day/night lighting, save of stage and jobs |
 | `tests/mobile.mjs` | 41 | touch joystick dead zone and clamping, button sizes, safe areas, portrait and landscape layouts, no page scroll |
+| `tests/audio.mjs` | 21 | AudioContext graph and bus wiring, station definitions and pattern scheduling, `R` and pause-button station cycling, volume split persistence, dialogue/jingle ducking, footsteps, tyre screech, ambience and reload persistence |
 
-All three force low quality, no shadows and muted audio through `neoncity_settings_v1` to keep headless Chromium fast.
+The first three force low quality, no shadows and muted audio through `neoncity_settings_v1` to keep headless Chromium fast; `tests/audio.mjs` deliberately runs the context at full speed.
 
 For manual debugging, `window.__game` exposes `player`, `city`, `npcs`, `missions`, `hud`, `env`, `state`, `setWanted()`, `addMoney()`, `saveGame()` and the rest of the public methods used above.
