@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeParts, boxPart } from '../core/merge.js';
 
 export const VEHICLE_TYPES = {
   sedan: { name: 'Sedan', maxSpeed: 33, accel: 9.5, handling: 0.95, length: 4.4, width: 1.9, height: 1.5, price: 1800 },
@@ -12,7 +13,85 @@ export const VEHICLE_TYPES = {
 
 const CAR_COLORS = [0xd8d8e0, 0x1b1e28, 0x8b1e2e, 0x1e5a8b, 0x2e8b57, 0xd8a018, 0x6a1e8b, 0xc0c0c8, 0x2a2f3a, 0x9a3a2a];
 
+// Shared across every vehicle: one material means one shader program and cheap
+// state changes, while per-vertex colours keep body/trim variation.
+const BODY_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.42 });
+const LIGHT_MAT = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+const SIREN_GEO = new THREE.BoxGeometry(0.4, 0.18, 0.25);
+const SIREN_RED = new THREE.MeshBasicMaterial({ color: 0xff2233, toneMapped: false });
+const SIREN_BLUE = new THREE.MeshBasicMaterial({ color: 0x2255ff, toneMapped: false });
+const GLASS_COLOR = 0x0b1622;
+const WHEEL_COLOR = 0x14161c;
+const LOD_NEAR = 130;
+
 let vehicleId = 0;
+
+// All wheels live in a single InstancedMesh, so the whole city traffic fleet
+// costs one draw call instead of four per car.
+const wheelPools = new WeakMap();
+const MAX_WHEELS = 320;
+const _wheelMatrix = new THREE.Matrix4();
+const _rootMatrix = new THREE.Matrix4();
+const _localMatrix = new THREE.Matrix4();
+const _wheelEuler = new THREE.Euler();
+
+class WheelPool {
+  constructor(scene) {
+    this.scene = scene;
+    const geometry = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 12);
+    geometry.rotateZ(Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ color: WHEEL_COLOR, roughness: 0.6 }), MAX_WHEELS);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = true;
+    this.mesh.count = 0;
+    this.mesh.name = 'vehicle-wheels';
+    scene.add(this.mesh);
+    this.entries = [];
+  }
+
+  register(vehicle) {
+    if (!this.entries.includes(vehicle)) this.entries.push(vehicle);
+  }
+
+  unregister(vehicle) {
+    const i = this.entries.indexOf(vehicle);
+    if (i >= 0) this.entries.splice(i, 1);
+  }
+
+  update() {
+    let k = 0;
+    for (const v of this.entries) {
+      _rootMatrix.makeRotationY(v.yaw);
+      _rootMatrix.setPosition(v.pos.x, 0, v.pos.z);
+      for (const w of v.wheelSpecs) {
+        if (k >= MAX_WHEELS) break;
+        const steer = w.steer ? v.steer * 0.5 : 0;
+        _wheelEuler.set(w.spin, steer, 0);
+        _localMatrix.makeRotationFromEuler(_wheelEuler);
+        _localMatrix.setPosition(w.x, 0.42, w.z);
+        _wheelMatrix.multiplyMatrices(_rootMatrix, _localMatrix);
+        this.mesh.setMatrixAt(k++, _wheelMatrix);
+      }
+    }
+    this.mesh.count = k;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function wheelPoolFor(scene) {
+  let pool = wheelPools.get(scene);
+  if (!pool) { pool = new WheelPool(scene); wheelPools.set(scene, pool); }
+  return pool;
+}
+
+export function updateWheels(scene) {
+  wheelPools.get(scene)?.update();
+}
+
+export function setVehicleLightLevel(level) {
+  LIGHT_MAT.color.setScalar(level);
+}
 
 export class Vehicle {
   constructor(scene, city, type = 'sedan', color = null) {
@@ -31,88 +110,62 @@ export class Vehicle {
     this.isTaxi = type === 'taxi';
     this.health = 100;
     this.ai = null;
+    this.wheelSpecs = [];
     this.group = new THREE.Group();
     this.group.name = `vehicle-${type}`;
     this.group.userData.vehicle = this;
     scene.add(this.group);
     this._buildMesh();
     this.group.position.copy(this.pos);
+    wheelPoolFor(scene).register(this);
   }
 
   _buildMesh() {
     const s = this.spec;
-    const bodyMat = new THREE.MeshStandardMaterial({ color: this.color, metalness: 0.55, roughness: 0.35 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.6 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0b1622, metalness: 0.9, roughness: 0.15, transparent: true, opacity: 0.85 });
-    this.bodyMat = bodyMat;
-
     const L = s.length, W = s.width, H = s.height;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(W, H * 0.55, L), bodyMat);
-    body.position.y = 0.62 + H * 0.12;
-    body.castShadow = true;
-    this.group.add(body);
+    const bodyY = 0.62 + H * 0.12;
+    const parts = [];
+    const lights = [];
 
     if (this.type === 'motorcycle') {
-      body.scale.set(0.75, 0.9, 1);
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 1.1), darkMat);
-      seat.position.set(0, 0.95, -0.15); this.group.add(seat);
-      const tank = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.8), bodyMat);
-      tank.position.set(0, 0.98, 0.35); this.group.add(tank);
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.07, 0.07), darkMat);
-      bar.position.set(0, 1.12, 0.72); this.group.add(bar);
+      parts.push(boxPart(W * 0.75, H * 0.55 * 0.9, L, 0, bodyY, 0, this.color));
+      parts.push(boxPart(0.5, 0.18, 1.1, 0, 0.95, -0.15, WHEEL_COLOR));
+      parts.push(boxPart(0.42, 0.32, 0.8, 0, 0.98, 0.35, this.color));
+      parts.push(boxPart(0.7, 0.07, 0.07, 0, 1.12, 0.72, WHEEL_COLOR));
     } else {
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(W * 0.86, H * 0.5, L * 0.5), glassMat);
-      cabin.position.set(0, 0.62 + H * 0.52, -L * 0.06);
-      this.group.add(cabin);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(W * 0.82, 0.12, L * 0.44), bodyMat);
-      roof.position.set(0, 0.62 + H * 0.76, -L * 0.06);
-      this.group.add(roof);
-    }
-
-    // wheels
-    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.3, 12);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const wheels = [];
-    const zOff = this.type === 'motorcycle' ? [L * 0.34, -L * 0.34] : [L * 0.31, -L * 0.31];
-    const xOff = this.type === 'motorcycle' ? 0 : W * 0.47;
-    for (const z of zOff) {
-      for (const x of (this.type === 'motorcycle' ? [0] : [-xOff, xOff])) {
-        const w = new THREE.Mesh(wheelGeo, darkMat);
-        w.position.set(x, 0.42, z);
-        w.castShadow = true;
-        this.group.add(w);
-        wheels.push(w);
-      }
-    }
-    this.wheels = wheels;
-
-    // lights
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff4d0, emissive: 0xfff0c0, emissiveIntensity: 1.2 });
-    const tailMat = new THREE.MeshStandardMaterial({ color: 0xff2233, emissive: 0xff2233, emissiveIntensity: 1.1 });
-    this.headMat = headMat;
-    const lightGeo = new THREE.BoxGeometry(0.3, 0.16, 0.08);
-    for (const x of [-W * 0.32, W * 0.32]) {
-      const hl = new THREE.Mesh(lightGeo, headMat);
-      hl.position.set(x, 0.72, L / 2 + 0.01); this.group.add(hl);
-      const tl = new THREE.Mesh(lightGeo, tailMat);
-      tl.position.set(x, 0.72, -L / 2 - 0.01); this.group.add(tl);
+      parts.push(boxPart(W, H * 0.55, L, 0, bodyY, 0, this.color));
+      parts.push(boxPart(W * 0.86, H * 0.5, L * 0.5, 0, 0.62 + H * 0.52, -L * 0.06, GLASS_COLOR));
+      parts.push(boxPart(W * 0.82, 0.12, L * 0.44, 0, 0.62 + H * 0.76, -L * 0.06, this.color));
     }
 
     if (this.isPolice) {
-      this.sirenL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.25),
-        new THREE.MeshStandardMaterial({ color: 0xff2233, emissive: 0xff2233, emissiveIntensity: 1.5 }));
-      this.sirenL.position.set(-0.28, 0.62 + H * 0.85, -L * 0.02); this.group.add(this.sirenL);
-      this.sirenR = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.25),
-        new THREE.MeshStandardMaterial({ color: 0x2255ff, emissive: 0x2255ff, emissiveIntensity: 1.5 }));
-      this.sirenR.position.set(0.28, 0.62 + H * 0.85, -L * 0.02); this.group.add(this.sirenR);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(W * 1.01, 0.22, L * 0.5),
-        new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.7 }));
-      stripe.position.set(0, 0.62 + H * 0.2, 0); this.group.add(stripe);
+      parts.push(boxPart(W * 1.01, 0.22, L * 0.5, 0, 0.62 + H * 0.2, 0, 0x11151d));
+      this.sirenL = new THREE.Mesh(SIREN_GEO, SIREN_RED);
+      this.sirenL.position.set(-0.28, 0.62 + H * 0.85, -L * 0.02);
+      this.sirenR = new THREE.Mesh(SIREN_GEO, SIREN_BLUE);
+      this.sirenR.position.set(0.28, 0.62 + H * 0.85, -L * 0.02);
+      this.group.add(this.sirenL, this.sirenR);
     }
-    if (this.isTaxi) {
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.25, 0.35),
-        new THREE.MeshStandardMaterial({ color: 0xffe9a0, emissive: 0xffd166, emissiveIntensity: 0.9 }));
-      sign.position.set(0, 0.62 + H * 0.9, 0); this.group.add(sign);
+
+    const lightGeo = [0.3, 0.16, 0.08];
+    for (const x of [-W * 0.32, W * 0.32]) {
+      lights.push(boxPart(...lightGeo, x, 0.72, L / 2 + 0.01, 0xfff4d0));
+      lights.push(boxPart(...lightGeo, x, 0.72, -L / 2 - 0.01, 0xff2233));
+    }
+    if (this.isTaxi) lights.push(boxPart(0.7, 0.25, 0.35, 0, 0.62 + H * 0.9, 0, 0xffe9a0));
+
+    const body = new THREE.Mesh(mergeParts(parts), BODY_MAT);
+    body.castShadow = true;
+    this.body = body;
+    this.group.add(body);
+
+    this.lightsMesh = new THREE.Mesh(mergeParts(lights), LIGHT_MAT);
+    this.group.add(this.lightsMesh);
+
+    const zOff = this.type === 'motorcycle' ? [L * 0.34, -L * 0.34] : [L * 0.31, -L * 0.31];
+    const xOff = this.type === 'motorcycle' ? [0] : [-W * 0.47, W * 0.47];
+    for (const z of zOff) {
+      for (const x of xOff) this.wheelSpecs.push({ x, z, spin: 0, steer: z > 0 });
     }
   }
 
@@ -128,6 +181,26 @@ export class Vehicle {
   sync() {
     this.group.position.copy(this.pos);
     this.group.rotation.y = this.yaw;
+  }
+
+  // Distance based detail: small/far vehicles skip their light mesh and shadow.
+  setLOD(dist) {
+    const near = dist < LOD_NEAR;
+    if (this.lightsMesh && this.lightsMesh.visible !== near) this.lightsMesh.visible = near;
+    if (this.body && this.body.castShadow !== near) this.body.castShadow = near;
+    if (this.sirenL && !near) {
+      if (this.sirenL.visible) this.sirenL.visible = false;
+      if (this.sirenR.visible) this.sirenR.visible = false;
+    }
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this.scene.remove(this.group);
+    wheelPoolFor(this.scene).unregister(this);
+    this.body?.geometry.dispose();
+    this.lightsMesh?.geometry.dispose();
   }
 
   // controls: { throttle: -1..1, steer: -1..1, brake: 0..1 }
@@ -152,17 +225,17 @@ export class Vehicle {
     if (Math.abs(this.speed) > 0.15) {
       this.yaw += this.steer * Math.sign(this.speed) * Math.min(1, Math.abs(this.speed) / 14) * 2.2 * dt;
     }
-    const fwd = this.forward;
-    const nx = this.pos.x + fwd.x * this.speed * dt;
-    const nz = this.pos.z + fwd.z * this.speed * dt;
+    const fwdX = Math.sin(this.yaw), fwdZ = Math.cos(this.yaw);
+    const nx = this.pos.x + fwdX * this.speed * dt;
+    const nz = this.pos.z + fwdZ * this.speed * dt;
 
     // building collision at 4 corners
     const halfL = s.length / 2, halfW = s.width / 2;
-    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const rightX = Math.cos(this.yaw), rightZ = -Math.sin(this.yaw);
     let collided = false;
     for (const [l, w] of [[halfL, halfW], [halfL, -halfW], [-halfL, halfW], [-halfL, -halfW]]) {
-      const px = nx + fwd.x * l + right.x * w;
-      const pz = nz + fwd.z * l + right.z * w;
+      const px = nx + fwdX * l + rightX * w;
+      const pz = nz + fwdZ * l + rightZ * w;
       for (const c of this.city.nearbyColliders(px, pz, 3)) {
         if (px > c.minX && px < c.maxX && pz > c.minZ && pz < c.maxZ) {
           collided = true;
@@ -186,17 +259,12 @@ export class Vehicle {
     this.pos.z = Math.max(-bound, Math.min(bound, this.pos.z));
 
     this.sync();
-    for (const w of this.wheels) w.rotation.x += this.speed * dt * 2.2;
-    if (this.wheels.length >= 4) {
-      this.wheels[0].rotation.y = this.steer * 0.5;
-      this.wheels[1].rotation.y = this.steer * 0.5;
-    }
+    for (const w of this.wheelSpecs) w.spin += this.speed * dt * 2.2;
     if (this.sirenL) {
-      const on = this.sirenOn ? (Math.sin(performance.now() * 0.012) > 0) : false;
-      this.sirenL.material.emissiveIntensity = on ? 2.4 : 0.2;
-      this.sirenR.material.emissiveIntensity = on ? 0.2 : 2.4;
+      const on = this.sirenOn && Math.sin(performance.now() * 0.012) > 0;
+      this.sirenL.visible = on && this.lightsMesh.visible;
+      this.sirenR.visible = !on && this.lightsMesh.visible;
     }
-    this.headMat.emissiveIntensity = game?.nightFactor > 0.4 ? 1.6 : 0.5;
   }
 
   updateAI(dt, target, city, game) {

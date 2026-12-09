@@ -69,15 +69,17 @@ function makeWindowMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNormal;\nuniform float uNight;')
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float sideMask = 1.0 - step(0.6, abs(vWNormal.y));
-        float gh = vWPos.x + vWPos.z;
-        float cw = floor(gh / 3.2);
-        float rw = floor(vWPos.y / 3.8);
-        vec2 f = vec2(fract(gh / 3.2), fract(vWPos.y / 3.8));
-        float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.22, f.y) * step(f.y, 0.78);
-        float lit = step(0.42, fract(sin(cw * 12.9898 + rw * 78.233) * 43758.5453));
-        vec3 warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.55, 0.85, 1.0), step(0.82, fract(sin(cw * 4.13 + rw * 2.71) * 91.7)));
-        totalEmissiveRadiance += sideMask * win * lit * uNight * warm * 1.35;
+        if (uNight > 0.01) {
+          float sideMask = 1.0 - step(0.6, abs(vWNormal.y));
+          float gh = vWPos.x + vWPos.z;
+          float cw = floor(gh / 3.2);
+          float rw = floor(vWPos.y / 3.8);
+          vec2 f = vec2(fract(gh / 3.2), fract(vWPos.y / 3.8));
+          float win = step(0.16, f.x) * step(f.x, 0.84) * step(0.22, f.y) * step(f.y, 0.78);
+          float lit = step(0.42, fract(sin(cw * 12.9898 + rw * 78.233) * 43758.5453));
+          vec3 warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.55, 0.85, 1.0), step(0.82, fract(sin(cw * 4.13 + rw * 2.71) * 91.7)));
+          totalEmissiveRadiance += sideMask * win * lit * uNight * warm * 1.35;
+        }
       `);
     mat.userData.shader = shader;
   };
@@ -171,6 +173,7 @@ export class City {
     scene.add(this.group);
     this.colliders = [];
     this.colliderGrid = new Map();
+    this._nearScratch = new Set();
     this.cellSize = 40;
     this.buildings = [];
     this.shops = [];
@@ -253,13 +256,15 @@ export class City {
   }
 
   // ---------- collision ----------
+  _cellKey(cx, cz) { return (cx + 1024) * 4096 + (cz + 1024); }
+
   addCollider(minX, maxX, minZ, maxZ, height, tag = 'building') {
     const c = { minX, maxX, minZ, maxZ, height, tag };
     this.colliders.push(c);
     const cs = this.cellSize;
     for (let x = Math.floor(minX / cs); x <= Math.floor(maxX / cs); x++) {
       for (let z = Math.floor(minZ / cs); z <= Math.floor(maxZ / cs); z++) {
-        const k = `${x},${z}`;
+        const k = this._cellKey(x, z);
         if (!this.colliderGrid.has(k)) this.colliderGrid.set(k, []);
         this.colliderGrid.get(k).push(c);
       }
@@ -269,10 +274,11 @@ export class City {
 
   nearbyColliders(x, z, r = 20) {
     const cs = this.cellSize;
-    const out = new Set();
+    const out = this._nearScratch;
+    out.clear();
     for (let cx = Math.floor((x - r) / cs); cx <= Math.floor((x + r) / cs); cx++) {
       for (let cz = Math.floor((z - r) / cs); cz <= Math.floor((z + r) / cs); cz++) {
-        const arr = this.colliderGrid.get(`${cx},${cz}`);
+        const arr = this.colliderGrid.get(this._cellKey(cx, cz));
         if (arr) for (const c of arr) out.add(c);
       }
     }
@@ -561,7 +567,7 @@ export class City {
       m4.makeTranslation(x, 9, z); heads.setMatrixAt(k, m4);
     });
     poles.instanceMatrix.needsUpdate = true; heads.instanceMatrix.needsUpdate = true;
-    poles.castShadow = true;
+    poles.castShadow = false; // thin props are not worth a shadow pass
     this.group.add(poles, heads);
 
     const poolTex = (() => {
@@ -575,7 +581,7 @@ export class City {
       return new THREE.CanvasTexture(c);
     })();
     const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const poolGeo = new THREE.PlaneGeometry(18, 18);
+    const poolGeo = new THREE.PlaneGeometry(12, 12);
     const pools = new THREE.InstancedMesh(poolGeo, poolMat, lampPositions.length);
     lampPositions.forEach(([x, z], k) => {
       m4.makeRotationX(-Math.PI / 2);
@@ -584,8 +590,10 @@ export class City {
     });
     pools.instanceMatrix.needsUpdate = true;
     pools.renderOrder = 2;
+    pools.visible = false; // only drawn at night
     this.group.add(pools);
     this.lightPools = poolMat;
+    this.lightPoolMesh = pools;
 
     const trunkGeo = new THREE.CylinderGeometry(0.35, 0.5, 4.5, 6);
     const leafGeo = new THREE.ConeGeometry(3.2, 7, 7);
@@ -599,7 +607,7 @@ export class City {
       m4.makeScale(s, s, s); m4.setPosition(x, 6.4 * s, z); leaves.setMatrixAt(k, m4);
     });
     trunks.instanceMatrix.needsUpdate = true; leaves.instanceMatrix.needsUpdate = true;
-    trunks.castShadow = true; leaves.castShadow = true;
+    trunks.castShadow = false; leaves.castShadow = true;
     this.group.add(trunks, leaves);
 
     const benchMat = new THREE.MeshStandardMaterial({ color: 0x5a4630, roughness: 0.9 });
@@ -640,20 +648,25 @@ export class City {
     palms.instanceMatrix.needsUpdate = true; palmCrowns.instanceMatrix.needsUpdate = true;
     this.group.add(palms, palmCrowns);
 
-    // traffic lights at downtown intersections
+    // traffic lights at downtown intersections (instanced: 2 draw calls total)
     const tlGeo = new THREE.BoxGeometry(0.5, 5.5, 0.5);
     const tlMat = new THREE.MeshStandardMaterial({ color: 0x1d222c });
     const tlLight = new THREE.MeshStandardMaterial({ color: 0x33ff77, emissive: 0x33ff77, emissiveIntensity: 0.8 });
     this._nightMats.push(tlLight);
+    const tlPositions = [];
     for (let i = 1; i < CITY.gridN; i += 2) {
       for (let j = 1; j < CITY.gridN; j += 2) {
-        const x = -CITY.half + i * CITY.block + CITY.roadHalf + 1.5;
-        const z = -CITY.half + j * CITY.block + CITY.roadHalf + 1.5;
-        const pole = new THREE.Mesh(tlGeo, tlMat); pole.position.set(x, 2.75, z); this.group.add(pole);
-        const light = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 8), tlLight);
-        light.position.set(x, 5.2, z); this.group.add(light);
+        tlPositions.push([-CITY.half + i * CITY.block + CITY.roadHalf + 1.5, -CITY.half + j * CITY.block + CITY.roadHalf + 1.5]);
       }
     }
+    const tlPoles = new THREE.InstancedMesh(tlGeo, tlMat, tlPositions.length);
+    const tlLights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.3, 8, 8), tlLight, tlPositions.length);
+    tlPositions.forEach(([x, z], k) => {
+      m4.makeTranslation(x, 2.75, z); tlPoles.setMatrixAt(k, m4);
+      m4.makeTranslation(x, 5.2, z); tlLights.setMatrixAt(k, m4);
+    });
+    tlPoles.instanceMatrix.needsUpdate = true; tlLights.instanceMatrix.needsUpdate = true;
+    this.group.add(tlPoles, tlLights);
   }
 
   // ---------- shops / services ----------
@@ -667,27 +680,37 @@ export class City {
       { id: 'safehouse', name: 'SAFEHOUSE', x: 225, z: -225, type: 'safehouse', color: '#8b5cf6', desc: 'Your property' },
       { id: 'garage', name: 'GARAGE', x: -225, z: -225, type: 'garage', color: '#ff7a5c', desc: 'Mission drop-off' },
     ];
-    for (const d of defs) {
-      const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(16, 7, 12),
-        new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.6, metalness: 0.3 }));
-      body.position.y = 3.5; body.castShadow = true; g.add(body);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.6, 13.5),
-        new THREE.MeshStandardMaterial({ color: 0x1a1f29 }));
-      roof.position.y = 7.2; g.add(roof);
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.5),
-        new THREE.MeshBasicMaterial({ map: makeNeonSign(d.name, d.color), transparent: true }));
-      sign.position.set(0, 6.1, 6.05); g.add(sign);
-      const sign2 = sign.clone(); sign2.rotation.y = Math.PI; sign2.position.z = -6.05; g.add(sign2);
-      g.position.set(d.x, 0, d.z);
-      this.group.add(g);
+    const n = defs.length;
+    const m4 = new THREE.Matrix4();
+    const col = new THREE.Color();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.6, metalness: 0.3 });
+    const bodies = new THREE.InstancedMesh(new THREE.BoxGeometry(16, 7, 12), bodyMat, n);
+    const roofs = new THREE.InstancedMesh(new THREE.BoxGeometry(17.5, 0.6, 13.5),
+      new THREE.MeshStandardMaterial({ color: 0x1a1f29 }), n);
+    const markers = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.6, 1.6, 0.4, 16),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55 }), n);
+    bodies.castShadow = true;
+
+    defs.forEach((d, i) => {
+      m4.makeTranslation(d.x, 3.5, d.z); bodies.setMatrixAt(i, m4);
+      m4.makeTranslation(d.x, 7.2, d.z); roofs.setMatrixAt(i, m4);
+      m4.makeTranslation(d.x, 0.25, d.z + 9); markers.setMatrixAt(i, m4);
+      markers.setColorAt(i, col.set(d.color));
       this.addCollider(d.x - 8, d.x + 8, d.z - 6, d.z + 6, 7, 'shop');
-      const marker = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 0.4, 16),
-        new THREE.MeshBasicMaterial({ color: d.color, transparent: true, opacity: 0.55 }));
-      marker.position.set(d.x, 0.25, d.z + 9);
-      this.group.add(marker);
-      this.shops.push({ ...d, marker, group: g });
-    }
+      const signMat = new THREE.MeshBasicMaterial({ map: makeNeonSign(d.name, d.color), transparent: true });
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(14, 3.5), signMat);
+      sign.position.set(d.x, 6.1, d.z + 6.05);
+      const sign2 = sign.clone();
+      sign2.rotation.y = Math.PI;
+      sign2.position.z = d.z - 6.05;
+      this.group.add(sign, sign2);
+      this.shops.push({ ...d });
+    });
+    bodies.instanceMatrix.needsUpdate = true;
+    roofs.instanceMatrix.needsUpdate = true;
+    markers.instanceMatrix.needsUpdate = true;
+    markers.instanceColor.needsUpdate = true;
+    this.group.add(bodies, roofs, markers);
   }
 
   shopAt(x, z) {
@@ -699,15 +722,21 @@ export class City {
 
   update(dt, nightFactor) {
     this.time += dt;
-    for (const m of this._nightMats) {
-      if (m.userData?.shader) { m.userData.shader.uniforms.uNight.value = nightFactor; continue; }
-      if (m.emissiveIntensity === undefined) continue;
-      if (m.userData.baseEmissive === undefined) m.userData.baseEmissive = m.emissiveIntensity;
-      m.emissiveIntensity = m.userData.baseEmissive * (0.3 + nightFactor * 1.7);
+    // Emissive levels change slowly with the 12 minute day cycle; only refresh
+    // materials when the night factor has moved meaningfully.
+    if (Math.abs(nightFactor - (this._nightCached ?? -1)) > 0.01) {
+      this._nightCached = nightFactor;
+      for (const m of this._nightMats) {
+        if (m.userData?.shader) { m.userData.shader.uniforms.uNight.value = nightFactor; continue; }
+        if (m.emissiveIntensity === undefined) continue;
+        if (m.userData.baseEmissive === undefined) m.userData.baseEmissive = m.emissiveIntensity;
+        m.emissiveIntensity = m.userData.baseEmissive * (0.3 + nightFactor * 1.7);
+      }
+      if (this.windowMat.userData.shader) this.windowMat.userData.shader.uniforms.uNight.value = nightFactor;
+      if (this.lightPools) this.lightPools.opacity = Math.min(1, Math.max(0, nightFactor - 0.15)) * 0.55;
+      if (this.lightPoolMesh) this.lightPoolMesh.visible = nightFactor > 0.08;
+      if (this.groundMat) this.groundMat.emissiveIntensity = Math.max(0, nightFactor - 0.1) * 0.55;
     }
-    if (this.windowMat.userData.shader) this.windowMat.userData.shader.uniforms.uNight.value = nightFactor;
-    if (this.lightPools) this.lightPools.opacity = Math.min(1, Math.max(0, nightFactor - 0.15)) * 0.9;
-    if (this.groundMat) this.groundMat.emissiveIntensity = Math.max(0, nightFactor - 0.1) * 0.55;
     if (this.wheel) this.wheel.rotation.z += dt * 0.12;
   }
 }

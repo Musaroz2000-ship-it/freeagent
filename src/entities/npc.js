@@ -4,6 +4,83 @@ import { isOnRoad, CITY } from '../world/city.js';
 
 const SKIN_TONES = [0xc98f6a, 0x8d5a3b, 0xe0b090, 0x6b4327, 0xf0c8a8];
 const SHIRT_COLORS = [0x2e5a8b, 0x8b2e3a, 0x2e8b5a, 0x8b7a2e, 0x5a2e8b, 0xcfcfd8, 0x2a2f3a, 0xd86a2a];
+const PANTS_COLOR = 0x23262e;
+const PED_CAPACITY = 64;
+
+// One InstancedMesh per body part: every pedestrian in the city renders in six
+// draw calls total. Animation is applied by rebuilding per-instance matrices.
+const PED_PARTS = [
+  { key: 'torso', color: 'shirt', geometry: new THREE.BoxGeometry(0.56, 0.7, 0.3), offset: [0, 1.12, 0] },
+  { key: 'head', color: 'skin', geometry: new THREE.SphereGeometry(0.18, 10, 8), offset: [0, 1.62, 0] },
+  { key: 'legL', color: 'pants', geometry: new THREE.BoxGeometry(0.18, 0.68, 0.2), pivot: [-0.14, 0.72, 0], offset: [0, -0.34, 0], swing: 1 },
+  { key: 'legR', color: 'pants', geometry: new THREE.BoxGeometry(0.18, 0.68, 0.2), pivot: [0.14, 0.72, 0], offset: [0, -0.34, 0], swing: -1 },
+  { key: 'armL', color: 'shirt', geometry: new THREE.BoxGeometry(0.14, 0.56, 0.15), pivot: [-0.36, 1.4, 0], offset: [0, -0.28, 0], swing: -1 },
+  { key: 'armR', color: 'shirt', geometry: new THREE.BoxGeometry(0.14, 0.56, 0.15), pivot: [0.36, 1.4, 0], offset: [0, -0.28, 0], swing: 1 },
+];
+
+const PED_MAT = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+const PROXY_GEO = new THREE.BoxGeometry(0.62, 1.8, 0.5);
+const PANTS = new THREE.Color(PANTS_COLOR);
+const WHITE = new THREE.Color(0xffffff);
+
+const _root = new THREE.Matrix4();
+const _local = new THREE.Matrix4();
+const _out = new THREE.Matrix4();
+const _rot = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _one = new THREE.Vector3(1, 1, 1);
+
+class PedRenderer {
+  constructor(scene) {
+    this.parts = PED_PARTS.map((def) => {
+      const mesh = new THREE.InstancedMesh(def.geometry, PED_MAT, PED_CAPACITY);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.castShadow = def.key === 'torso' || def.key === 'head';
+      mesh.count = 0;
+      mesh.name = `peds-${def.key}`;
+      mesh.setColorAt(0, WHITE);
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      scene.add(mesh);
+      const pivot = new THREE.Matrix4();
+      if (def.pivot) pivot.makeTranslation(def.pivot[0], def.pivot[1], def.pivot[2]);
+      const offset = new THREE.Matrix4().makeTranslation(def.offset[0], def.offset[1], def.offset[2]);
+      return { ...def, mesh, pivot, offset };
+    });
+  }
+
+  update(peds) {
+    const n = Math.min(peds.length, PED_CAPACITY);
+    for (const part of this.parts) part.mesh.count = n;
+    for (let i = 0; i < n; i++) {
+      const ped = peds[i];
+      _euler.set(0, ped.yaw, ped.deathTilt, 'XYZ');
+      _quat.setFromEuler(_euler);
+      _root.compose(_pos.set(ped.pos.x, 0, ped.pos.z), _quat, _one);
+      for (const part of this.parts) {
+        if (part.pivot) {
+          _local.copy(part.pivot);
+          if (part.swing) {
+            _rot.makeRotationX(part.swing * ped.swing);
+            _local.multiply(_rot);
+          }
+          _local.multiply(part.offset);
+        } else {
+          _local.copy(part.offset);
+        }
+        _out.multiplyMatrices(_root, _local);
+        part.mesh.setMatrixAt(i, _out);
+        part.mesh.setColorAt(i, part.color === 'skin' ? ped.skinColor : part.color === 'shirt' ? ped.shirtColor : PANTS);
+      }
+    }
+    for (const part of this.parts) {
+      part.mesh.instanceMatrix.needsUpdate = true;
+      part.mesh.instanceColor.needsUpdate = true;
+    }
+  }
+}
 
 class Pedestrian {
   constructor(scene, city, x, z) {
@@ -18,37 +95,22 @@ class Pedestrian {
     this.phase = Math.random() * 10;
     this.fleeTimer = 0;
     this.target = new THREE.Vector3();
+    this.swing = 0;
+    this.deathTilt = 0;
+    const skin = SKIN_TONES[(Math.random() * SKIN_TONES.length) | 0];
+    const shirt = SHIRT_COLORS[(Math.random() * SHIRT_COLORS.length) | 0];
+    this.skinColor = new THREE.Color(skin);
+    this.shirtColor = new THREE.Color(shirt);
     this.group = new THREE.Group();
     this.group.userData.ped = this;
-    this._build();
+    // Invisible hit proxy: still raycastable, but costs no draw call.
+    this.proxy = new THREE.Mesh(PROXY_GEO, PED_MAT);
+    this.proxy.position.y = 0.9;
+    this.proxy.visible = false;
+    this.group.add(this.proxy);
     scene.add(this.group);
     this._pickTarget();
     this.sync();
-  }
-
-  _build() {
-    const skin = SKIN_TONES[(Math.random() * SKIN_TONES.length) | 0];
-    const shirt = SHIRT_COLORS[(Math.random() * SHIRT_COLORS.length) | 0];
-    const skinMat = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.85 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.85 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x23262e, roughness: 0.9 });
-    const mk = (g, m, x, y, z) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; return o; };
-    this.torso = mk(new THREE.BoxGeometry(0.56, 0.7, 0.3), shirtMat, 0, 1.12, 0);
-    this.group.add(this.torso);
-    this.head = mk(new THREE.SphereGeometry(0.18, 10, 8), skinMat, 0, 1.62, 0);
-    this.group.add(this.head);
-    this.legL = new THREE.Group(); this.legL.position.set(-0.14, 0.72, 0);
-    this.legL.add(mk(new THREE.BoxGeometry(0.18, 0.68, 0.2), pantsMat, 0, -0.34, 0));
-    this.group.add(this.legL);
-    this.legR = new THREE.Group(); this.legR.position.set(0.14, 0.72, 0);
-    this.legR.add(mk(new THREE.BoxGeometry(0.18, 0.68, 0.2), pantsMat, 0, -0.34, 0));
-    this.group.add(this.legR);
-    this.armL = new THREE.Group(); this.armL.position.set(-0.36, 1.4, 0);
-    this.armL.add(mk(new THREE.BoxGeometry(0.14, 0.56, 0.15), shirtMat, 0, -0.28, 0));
-    this.group.add(this.armL);
-    this.armR = new THREE.Group(); this.armR.position.set(0.36, 1.4, 0);
-    this.armR.add(mk(new THREE.BoxGeometry(0.14, 0.56, 0.15), shirtMat, 0, -0.28, 0));
-    this.group.add(this.armR);
   }
 
   _pickTarget() {
@@ -71,14 +133,9 @@ class Pedestrian {
     this.group.rotation.y = this.yaw;
   }
 
-  populate(player, pedCount = 26, trafficCount = 12) {
-    for (let i = 0; i < pedCount; i++) this._spawnPedNear(player);
-    for (let i = 0; i < trafficCount; i++) this._spawnTrafficNear(player);
-  }
-
   update(dt, player, game) {
     if (this.dead) {
-      this.group.rotation.z = Math.min(Math.PI / 2, this.group.rotation.z + dt * 3);
+      this.deathTilt = Math.min(Math.PI / 2, this.deathTilt + dt * 3);
       return;
     }
     const dxp = this.pos.x - player.pos.x;
@@ -120,9 +177,7 @@ class Pedestrian {
     this.pos.z = Math.max(-780, Math.min(780, this.pos.z));
 
     this.phase += spd * dt * 3.2;
-    const sw = Math.sin(this.phase) * 0.65;
-    this.legL.rotation.x = sw; this.legR.rotation.x = -sw;
-    this.armL.rotation.x = -sw; this.armR.rotation.x = sw;
+    this.swing = Math.sin(this.phase) * 0.65;
     this.sync();
   }
 
@@ -146,13 +201,15 @@ export class NPCManager {
     this.pedSpawnTimer = 0;
     this.trafficTimer = 0;
     this._pedHitboxes = [];
+    this.pedRenderer = new PedRenderer(scene);
   }
 
   reset() {
     for (const p of this.peds) this.scene.remove(p.group);
-    for (const v of this.traffic) this.scene.remove(v.group);
-    for (const v of this.police) this.scene.remove(v.group);
+    for (const v of this.traffic) v.dispose();
+    for (const v of this.police) v.dispose();
     this.peds = []; this.traffic = []; this.police = [];
+    this.pedRenderer.update(this.peds);
   }
 
   _spawnPedNear(player) {
@@ -215,11 +272,12 @@ export class NPCManager {
     // recycle distant peds
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
-      if (Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) > 220 || (p.dead && p.group.rotation.z > 1.4 && Math.random() < dt * 0.1)) {
+      if (Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) > 220 || (p.dead && p.deathTilt > 1.4 && Math.random() < dt * 0.1)) {
         this.scene.remove(p.group);
         this.peds.splice(i, 1);
       }
     }
+    this.pedRenderer.update(this.peds);
 
     for (const v of this.traffic) {
       if (!v.ai) v.ai = { node: this.city.nearestNode(v.pos.x, v.pos.z), next: null, stuck: 0 };
@@ -230,6 +288,7 @@ export class NPCManager {
         v.place(node.x, node.z, Math.random() * Math.PI * 2);
         v.ai = null;
       }
+      v.setLOD(Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z));
     }
 
     // police pursuit
@@ -252,6 +311,7 @@ export class NPCManager {
         v.place(node.x, node.z, 0);
         v.ai = null;
       }
+      v.setLOD(d);
     }
 
     // vehicle vs pedestrian collisions
@@ -284,7 +344,7 @@ export class NPCManager {
   }
 
   clearWanted() {
-    for (const v of this.police) this.scene.remove(v.group);
+    for (const v of this.police) v.dispose();
     this.police = [];
   }
 }

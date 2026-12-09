@@ -37,33 +37,52 @@ export class HUD {
     this._bannerTimer = null;
     this._toasts = [];
     this.mapOpen = false;
+    // last written values, so per-frame HUD updates do not touch the DOM
+    this._cache = {};
   }
 
   show(v = true) { this.root.classList.toggle('hidden', !v); }
 
   setHealth(h, armor) {
+    const c = this._cache;
+    if (c.health === h && c.armor === armor) return;
+    c.health = h; c.armor = armor;
     this.healthFill.style.width = `${Math.max(0, Math.min(100, h))}%`;
     this.armorFill.style.width = `${Math.max(0, Math.min(100, armor))}%`;
   }
 
-  setMoney(m) { this.moneyEl.textContent = `$${Math.floor(m).toLocaleString('en-US')}`; }
+  setMoney(m) {
+    const v = Math.floor(m);
+    if (this._cache.money === v) return;
+    this._cache.money = v;
+    this.moneyEl.textContent = `$${v.toLocaleString('en-US')}`;
+  }
 
   setWanted(n) {
+    if (this._cache.wanted === n) return;
+    this._cache.wanted = n;
     this.wantedEl.textContent = n > 0 ? '★'.repeat(n) + '☆'.repeat(Math.max(0, 5 - n)) : '';
   }
 
   setWeapon(name, ammo) {
+    const c = this._cache;
+    if (c.weapon === name && c.ammo === ammo) return;
+    c.weapon = name; c.ammo = ammo;
     this.weaponEl.textContent = name.toUpperCase();
     this.ammoEl.textContent = ammo === null ? '' : `${ammo}`;
   }
 
   setObjective(text) {
+    if (this._cache.objective === text) return;
+    this._cache.objective = text;
     if (!text) { this.objective.classList.add('hidden'); return; }
     this.objective.classList.remove('hidden');
     this.objectiveText.textContent = text;
   }
 
   setPrompt(html) {
+    if (this._cache.prompt === html) return;
+    this._cache.prompt = html;
     if (!html) { this.promptEl.classList.add('hidden'); return; }
     this.promptEl.classList.remove('hidden');
     this.promptEl.innerHTML = html;
@@ -81,20 +100,40 @@ export class HUD {
   setClock(hour, weather) {
     const h = Math.floor(hour) % 24;
     const m = Math.floor((hour % 1) * 60);
-    this.clockEl.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    this.weatherEl.textContent = weather.toUpperCase();
+    const time = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    const w = weather.toUpperCase();
+    const c = this._cache;
+    if (c.clock !== time) { c.clock = time; this.clockEl.textContent = time; }
+    if (c.weather !== w) { c.weather = w; this.weatherEl.textContent = w; }
   }
 
-  setDistrict(name) { this.districtEl.textContent = name; }
+  setDistrict(name) {
+    if (this._cache.district === name) return;
+    this._cache.district = name;
+    this.districtEl.textContent = name;
+  }
 
   setSpeed(kmh, gear) {
-    if (kmh === null) { this.speedo.classList.add('hidden'); return; }
-    this.speedo.classList.remove('hidden');
-    this.speedValue.textContent = Math.round(kmh);
+    const c = this._cache;
+    if (kmh === null) {
+      if (c.speedHidden) return;
+      c.speedHidden = true;
+      this.speedo.classList.add('hidden');
+      return;
+    }
+    if (c.speedHidden) { c.speedHidden = false; this.speedo.classList.remove('hidden'); }
+    const v = Math.round(kmh);
+    if (c.speed === v && c.gear === gear) return;
+    c.speed = v; c.gear = gear;
+    this.speedValue.textContent = v;
     this.gearEl.textContent = gear;
   }
 
-  setAiming(v) { this.crosshair.classList.toggle('hidden', !v); }
+  setAiming(v) {
+    if (this._cache.aiming === v) return;
+    this._cache.aiming = v;
+    this.crosshair.classList.toggle('hidden', !v);
+  }
 
   showDialog(speaker, text) {
     this.dialogEl.classList.remove('hidden');

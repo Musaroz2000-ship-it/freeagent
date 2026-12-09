@@ -132,7 +132,12 @@ export class MissionSystem {
   }
 
   spawnMissionCar() {
-    if (this.missionCar) { this.game.scene.remove(this.missionCar.group); this.missionCar = null; }
+    if (this.missionCar) {
+      const idx = this.game.vehicles.indexOf(this.missionCar);
+      if (idx >= 0) this.game.vehicles.splice(idx, 1);
+      this.missionCar.dispose();
+      this.missionCar = null;
+    }
     const v = new Vehicle(this.game.scene, this.game.city, 'sports', 0xff2e88);
     v.place(CAR_SPOT.x, CAR_SPOT.z, Math.PI);
     v.isMissionCar = true;
@@ -186,7 +191,7 @@ export class MissionSystem {
       }
       case 2:
         if (p.inVehicle === this.missionCar && near(GARAGE.x, GARAGE.z, 16)) {
-          this.game.scene.remove(this.missionCar.group);
+          this.missionCar.dispose();
           const idx = this.game.vehicles.indexOf(this.missionCar);
           if (idx >= 0) this.game.vehicles.splice(idx, 1);
           this.missionCar = null;

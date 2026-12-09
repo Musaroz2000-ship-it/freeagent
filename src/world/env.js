@@ -13,9 +13,10 @@ const SKY_KEYS = [
   { h: 24, top: 0x04050e, hor: 0x0a1024, amb: 0x1a2440, sun: 0x334466, sunI: 0.12, night: 1 },
 ];
 
-function lerpColor(a, b, t) {
-  return new THREE.Color(a).lerp(new THREE.Color(b), t);
-}
+const _sky = {
+  top: new THREE.Color(), hor: new THREE.Color(), amb: new THREE.Color(), sun: new THREE.Color(), tmp: new THREE.Color(),
+};
+const WHITE = new THREE.Color(0xffffff);
 
 function skyState(hour) {
   let a = SKY_KEYS[0], b = SKY_KEYS[SKY_KEYS.length - 1];
@@ -24,10 +25,10 @@ function skyState(hour) {
   }
   const t = b.h === a.h ? 0 : (hour - a.h) / (b.h - a.h);
   return {
-    top: lerpColor(a.top, b.top, t),
-    hor: lerpColor(a.hor, b.hor, t),
-    amb: lerpColor(a.amb, b.amb, t),
-    sun: lerpColor(a.sun, b.sun, t),
+    top: _sky.top.set(a.top).lerp(_sky.tmp.set(b.top), t),
+    hor: _sky.hor.set(a.hor).lerp(_sky.tmp.set(b.hor), t),
+    amb: _sky.amb.set(a.amb).lerp(_sky.tmp.set(b.amb), t),
+    sun: _sky.sun.set(a.sun).lerp(_sky.tmp.set(b.sun), t),
     sunI: THREE.MathUtils.lerp(a.sunI, b.sunI, t),
     night: THREE.MathUtils.lerp(a.night, b.night, t),
   };
@@ -82,26 +83,50 @@ export class Environment {
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1.6);
     this.sun.castShadow = quality !== 'low';
-    this.sun.shadow.mapSize.set(quality === 'high' ? 2048 : 1024, quality === 'high' ? 2048 : 1024);
-    const s = quality === 'high' ? 140 : 100;
-    this.sun.shadow.camera.left = -s;
-    this.sun.shadow.camera.right = s;
-    this.sun.shadow.camera.top = s;
-    this.sun.shadow.camera.bottom = -s;
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 500;
     this.sun.shadow.bias = -0.0006;
     scene.add(this.sun);
     scene.add(this.sun.target);
 
     this.fogColor = new THREE.Color(0x8fa8c8);
-    scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.0016);
+    this.baseFogDensity = 0.0016;
+    scene.fog = new THREE.FogExp2(this.fogColor.getHex(), this.baseFogDensity);
 
     this.rain = this._makeRain();
     scene.add(this.rain);
 
     this.lightning = 0;
     this.time = 0;
+    this.applyQuality(quality);
+  }
+
+  // Single cascade with a tight camera around the player. Shrinking the
+  // shadow map / frustum is the cheapest way to cut GPU cost on mid-range cards.
+  applyQuality(quality) {
+    this.quality = quality;
+    const high = quality === 'high';
+    const size = high ? 1536 : 1024;
+    const area = high ? 100 : 80;
+    const shadow = this.sun.shadow;
+    if (shadow.mapSize.x !== size) {
+      shadow.mapSize.set(size, size);
+      shadow.map?.dispose();
+      shadow.map = null;
+    }
+    const cam = shadow.camera;
+    cam.left = -area; cam.right = area; cam.top = area; cam.bottom = -area;
+    cam.near = 1; cam.far = 260;
+    cam.updateProjectionMatrix();
+    this.baseFogDensity = quality === 'low' ? 0.006 : 0.0016;
+    this._applyFog();
+  }
+
+  setShadows(enabled) {
+    this.sun.castShadow = enabled;
+  }
+
+  _applyFog() {
+    const density = this.weather === 'fog' ? 0.012 : this.weather === 'rain' ? 0.004 : this.baseFogDensity;
+    this.scene.fog.density = density;
   }
 
   _makeRain() {
@@ -125,9 +150,7 @@ export class Environment {
     this.weather = type;
     this.rain.visible = type === 'rain' || type === 'storm';
     this.rainIntensity = type === 'rain' ? 1 : type === 'storm' ? 1.4 : 0;
-    if (type === 'fog') this.scene.fog.density = 0.012;
-    else if (type === 'rain') this.scene.fog.density = 0.004;
-    else this.scene.fog.density = 0.0016;
+    this._applyFog();
   }
 
   update(dt, hour, camera, playerPos) {
@@ -157,8 +180,7 @@ export class Environment {
     this.stars.position.copy(camera.position);
 
     // fog tint follows horizon
-    this.scene.fog.color.copy(st.hor).lerp(new THREE.Color(0xffffff), 0.15);
-    this.scene.renderer?.setClearColor?.(st.hor);
+    this.scene.fog.color.copy(st.hor).lerp(WHITE, 0.15);
 
     // weather cycling
     this.weatherTimer -= dt;

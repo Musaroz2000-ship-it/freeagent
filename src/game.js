@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { City, districtAt } from './world/city.js';
 import { Environment } from './world/env.js';
 import { Player } from './entities/player.js';
-import { Vehicle, VEHICLE_TYPES, spawnVehicle } from './entities/vehicle.js';
+import { Vehicle, VEHICLE_TYPES, spawnVehicle, updateWheels, setVehicleLightLevel } from './entities/vehicle.js';
 import { NPCManager } from './entities/npc.js';
 import { MissionSystem } from './systems/missions.js';
 import { HUD } from './ui/hud.js';
@@ -44,11 +44,22 @@ export class Game {
     this.purchaseCounter = 0;
     this.bustedCooldown = 0;
     this.wastedCooldown = 0;
+    // render scratch objects (avoid per-frame allocations)
+    this._camTarget = new THREE.Vector3();
+    this._camDesired = new THREE.Vector3();
+    this._camSafe = new THREE.Vector3();
+    this._rayOrigin = new THREE.Vector3();
+    this._rayDir = new THREE.Vector3();
+    this._raycaster = new THREE.Raycaster();
+    this._frameMs = 16.7;
+    this._slowTime = 0;
+    this._qualityCooldown = 0;
+    this._lightsBright = null;
   }
 
   async init(progress = () => {}) {
-    const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: this.store.settings.quality !== 'low', powerPreference: 'high-performance' });
+    renderer.setPixelRatio(this._pixelRatio(this.store.settings.quality));
     renderer.setSize(innerWidth, innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -175,6 +186,9 @@ export class Game {
     this.selectWeapon(this.state.weapon, true);
     this.hour = this.state.timeOfDay ?? 17.5;
     this.npcs.reset();
+    this.player.inVehicle = null;
+    this.player.group.visible = true;
+    for (const v of this.vehicles) v.dispose?.();
     this.vehicles = [];
     this.missions = new MissionSystem(this);
     if (isNew) {
@@ -229,10 +243,34 @@ export class Game {
   _loop() {
     if (!this.running) return;
     requestAnimationFrame(() => this._loop());
-    const dt = Math.min(0.05, this.clock.getDelta());
+    const raw = this.clock.getDelta();
+    const dt = Math.min(0.05, raw);
     if (!this.paused && !this.dialogOpen) this.update(dt);
     else if (this.dialogOpen) this.updateDialog(dt);
     this.render(dt);
+    this._trackFrameTime(raw * 1000, dt);
+  }
+
+  _trackFrameTime(ms, dt) {
+    if (!this.inGame || this.paused || this.dialogOpen || document.visibilityState !== 'visible') return;
+    this._frameMs += (ms - this._frameMs) * 0.08;
+    if (this._frameMs > 24) this._slowTime += dt;
+    else this._slowTime = Math.max(0, this._slowTime - dt * 0.5);
+    this._qualityCooldown = Math.max(0, this._qualityCooldown - dt);
+    if (this._slowTime > 4 && this._qualityCooldown <= 0) {
+      const q = this.store.settings.quality;
+      if (q === 'high') this._setQuality('medium');
+      else if (q === 'medium') this._setQuality('low');
+    }
+  }
+
+  _setQuality(quality) {
+    this.store.settings.quality = quality;
+    this.store.saveSettings();
+    this.applySettings();
+    this._slowTime = 0;
+    this._qualityCooldown = 12;
+    this.hud.toast(`Graphics quality set to ${quality}`, '');
   }
 
   update(dt) {
@@ -290,6 +328,13 @@ export class Game {
     this.missions.update(dt);
     this._updateWanted(dt);
     this._combat(dt);
+    this._updateVehicleDetail();
+    updateWheels(this.scene);
+    const lightsBright = this.nightFactor > 0.4;
+    if (lightsBright !== this._lightsBright) {
+      this._lightsBright = lightsBright;
+      setVehicleLightLevel(lightsBright ? 1 : 0.6);
+    }
 
     // district + clock
     const d = districtAt(this.player.pos.x, this.player.pos.z);
@@ -327,18 +372,18 @@ export class Game {
   }
 
   render(dt) {
-    const target = new THREE.Vector3(this.player.pos.x, this.player.pos.y + 1.55, this.player.pos.z);
+    const target = this._camTarget.set(this.player.pos.x, this.player.pos.y + 1.55, this.player.pos.z);
     let dist = this.camDist;
     if (this.player.inVehicle) dist = 9.5;
     if (this.player.aiming && !this.player.inVehicle) dist = 3.6;
     const pitch = this.camPitch;
-    const desired = new THREE.Vector3(
+    const desired = this._camDesired.set(
       target.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist,
       target.y + Math.sin(pitch) * dist + 0.6,
       target.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist
     );
     // camera building avoidance
-    let safe = desired.clone();
+    const safe = this._camSafe.copy(desired);
     for (let s = 0; s < 6; s++) {
       let blocked = false;
       for (const c of this.city.nearbyColliders(safe.x, safe.z, 2)) {
@@ -388,12 +433,14 @@ export class Game {
 
   _nearestVehicle(maxDist, taxiOnly = false) {
     let best = null, bd = maxDist;
-    const list = [...this.vehicles, ...this.npcs.traffic, ...this.npcs.police];
-    for (const v of list) {
-      if (v === this.player.inVehicle) continue;
-      if (taxiOnly && v.type !== 'taxi') continue;
-      const d = Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z);
-      if (d < bd) { bd = d; best = v; }
+    const lists = [this.vehicles, this.npcs.traffic, this.npcs.police];
+    for (const list of lists) {
+      for (const v of list) {
+        if (v === this.player.inVehicle) continue;
+        if (taxiOnly && v.type !== 'taxi') continue;
+        const d = Math.hypot(v.pos.x - this.player.pos.x, v.pos.z - this.player.pos.z);
+        if (d < bd) { bd = d; best = v; }
+      }
     }
     return best;
   }
@@ -445,14 +492,14 @@ export class Game {
       this.attackCooldown = 0.42;
       this.player.phase += 2;
       this.audio.sfx('punch');
-      const fwd = new THREE.Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
+      const fwdX = Math.sin(this.player.yaw), fwdZ = Math.cos(this.player.yaw);
       let hit = false;
       for (const ped of this.npcs.peds) {
         if (ped.dead) continue;
         const dx = ped.pos.x - this.player.pos.x, dz = ped.pos.z - this.player.pos.z;
         const d = Math.hypot(dx, dz);
         if (d > 2.7) continue;
-        const dot = (dx / d) * fwd.x + (dz / d) * fwd.z;
+        const dot = (dx / d) * fwdX + (dz / d) * fwdZ;
         if (dot < 0.35) continue;
         ped.kill();
         hit = true;
@@ -476,7 +523,7 @@ export class Game {
     this.attackCooldown = this.player.weapon === 'smg' ? 0.11 : 0.34;
     this.state.ammo[ammoKey]--;
     this.audio.sfx(this.player.weapon === 'smg' ? 'smg' : 'gunshot');
-    this.player.muzzle.intensity = 6;
+    this.player.flashMuzzle();
     this.shake = 0.18;
     this.hud.setWeapon(this.player.weapon === 'smg' ? 'SMG' : 'PISTOL', this.state.ammo[ammoKey]);
 
@@ -484,9 +531,12 @@ export class Game {
     for (const ped of this.npcs.peds) if (!ped.dead) targets.push(ped.group);
     for (const v of [...this.vehicles, ...this.npcs.traffic, ...this.npcs.police]) targets.push(v.group);
     this.player.yaw = this.camYaw + Math.PI;
-    const origin = new THREE.Vector3(this.player.pos.x, 1.3, this.player.pos.z);
-    const dir = new THREE.Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
-    const raycaster = new THREE.Raycaster(origin, dir, 0.2, 160);
+    const origin = this._rayOrigin.set(this.player.pos.x, 1.3, this.player.pos.z);
+    const dir = this._rayDir.set(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
+    const raycaster = this._raycaster;
+    raycaster.set(origin, dir);
+    raycaster.near = 0.2;
+    raycaster.far = 160;
     const hits = raycaster.intersectObjects(targets, true);
     this._tracer(origin, dir, hits.length ? hits[0].distance : 60);
     if (hits.length) {
@@ -549,7 +599,7 @@ export class Game {
         this.hud.toast(this.state.wanted > 0 ? 'You lost one star' : 'You lost the police', 'good');
         if (this.state.wanted > 0 && this.npcs.police.length) {
           const v = this.npcs.police.pop();
-          this.scene.remove(v.group);
+          v.dispose?.();
         }
       }
     } else this.wantedTimer = 0;
@@ -651,10 +701,16 @@ export class Game {
       this.hud.toast('Vehicle destroyed!', 'bad');
     }
     this.scene.remove(v.group);
+    v.dispose?.();
     for (const arr of [this.vehicles, this.npcs.traffic, this.npcs.police]) {
       const i = arr.indexOf(v);
       if (i >= 0) arr.splice(i, 1);
     }
+  }
+
+  _updateVehicleDetail() {
+    const p = this.player.pos;
+    for (const v of this.vehicles) v.setLOD(Math.hypot(v.pos.x - p.x, v.pos.z - p.z));
   }
 
   onPedKilledByPlayer() {
@@ -797,10 +853,15 @@ export class Game {
       this.input.invertY = s.invertY;
     }
     if (this.renderer) {
-      this.renderer.setPixelRatio(Math.min(devicePixelRatio, s.quality === 'high' ? 2 : s.quality === 'medium' ? 1.25 : 0.85));
+      this.renderer.setPixelRatio(this._pixelRatio(s.quality));
       this.renderer.shadowMap.enabled = !!s.shadows && s.quality !== 'low';
-      this.env.sun.castShadow = !!s.shadows && s.quality !== 'low';
-      if (this.scene?.fog) this.scene.fog.density = s.quality === 'low' ? 0.006 : 0.0016;
+      this.env?.applyQuality(s.quality);
+      this.env?.setShadows(this.renderer.shadowMap.enabled);
     }
+  }
+
+  _pixelRatio(quality) {
+    const cap = quality === 'high' ? 1.5 : quality === 'medium' ? 1.25 : 0.85;
+    return Math.min(devicePixelRatio, cap);
   }
 }

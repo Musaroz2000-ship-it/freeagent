@@ -85,13 +85,21 @@ export class Player {
     this.pistol.visible = false;
     this.armR.add(this.pistol);
 
-    this.muzzle = new THREE.PointLight(0xffcc66, 0, 8);
-    this.muzzle.position.set(0, 0, 0.4);
+    this.muzzle = new THREE.Sprite(new THREE.SpriteMaterial({
+      color: 0xffcc66, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.AdditiveBlending, toneMapped: false,
+    }));
+    this.muzzle.position.set(0, -0.62, 0.42);
+    this.muzzle.scale.setScalar(0.55);
+    this.muzzle.visible = false;
+    this.muzzleTimer = 0;
     this.armR.add(this.muzzle);
+  }
 
-    this.rim = new THREE.PointLight(0x9fe0ff, 1.1, 11, 2);
-    this.rim.position.set(0, 2.2, 0);
-    this.group.add(this.rim);
+  flashMuzzle() {
+    this.muzzleTimer = 0.07;
+    this.muzzle.visible = true;
+    this.muzzle.material.opacity = 1;
   }
 
   setClothes(id) {
@@ -99,7 +107,7 @@ export class Player {
     this.clothesId = c.id;
     this.clothesMat.color.setHex(c.color);
     this.clothesMat.emissive.setHex(c.color);
-    this.clothesMat.emissiveIntensity = 0.08;
+    this.clothesMat.emissiveIntensity = 0.14;
   }
 
   setWeapon(w) {
@@ -202,7 +210,11 @@ export class Player {
       this.armL.rotation.z = 0;
     }
     this.torso.rotation.x = this.aiming ? 0.06 : f * 0.12;
-    this.muzzle.intensity = Math.max(0, this.muzzle.intensity - dt * 60);
+    if (this.muzzleTimer > 0) {
+      this.muzzleTimer = Math.max(0, this.muzzleTimer - dt);
+      this.muzzle.material.opacity = this.muzzleTimer / 0.07;
+      if (this.muzzleTimer === 0) this.muzzle.visible = false;
+    }
   }
 
   takeDamage(amount) {
